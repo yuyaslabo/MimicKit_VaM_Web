@@ -751,6 +751,18 @@ async function runPolicy(mode,obs){
  if(a.length!==29||!Array.from(a).every(Number.isFinite))throw Error(`${mode}: invalid action`);
  return policyRouter.applyOu(a,stallNoiseFallback.effectiveStd(policyRouter.noiseStd));
 }
+// Restore the MuJoCo agent to the initial standing pose at world XY=(0,0)
+// whenever the VaM Bridge connects. Keep this out of ENV1 and the physics
+// loop: a live connection must not cause repeated teleports.
+function resetAgentOnBridgeConnect(){
+ // Stop first: resetHumanoid() must not reselect an offline demo target.
+ offlineDemo?.stop();
+ resetHumanoid();
+ // The old demo target / VR samples must not leak into the new live session.
+ resetTrackingAtDemoBoundary(false,getState().rootPos);
+ console.log('[Bridge] connected: MuJoCo agent reset to origin');
+}
+
 function resetTrackingAtDemoBoundary(started,root){
  // Avoid using VRH1 samples/forces from a previous connection, and make a
  // neutral live walking goal until fresh tracking data is received.
@@ -1435,14 +1447,9 @@ async function init(){
     setStatus('Loading G1 visual STL meshes ...');
     await loadG1VisualSTLs();
     initGUI();updateScene();
-    // Stop offline simulation immediately at WebSocket open, before a live
-    // VRH1/ENV1/VFC1 packet could arrive between 30Hz control ticks.
-    bridge.onConnected=()=>{
-      if(offlineDemo?.active){
-        offlineDemo.stop();
-        resetTrackingAtDemoBoundary(false,getState().rootPos);
-      }
-    };
+    // A new WebSocket connection (including a reconnect) resets the agent
+    // exactly once, before accepting any live VRH1/ENV1/VFC1 packets.
+    bridge.onConnected=resetAgentOnBridgeConnect;
     bridge.onPoses=poses=>{
       furnitureStatus.ENV1++;
       // A live ENV1 may arrive between policy ticks: discard demo poses first,
