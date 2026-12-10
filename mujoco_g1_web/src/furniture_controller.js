@@ -21,7 +21,7 @@ export class FurnitureController{
   // 1.0m of travel, NOT a 1.0m exclusion shell around furniture colliders.
   this.exitStallTime=1.0;this.exitExtraDistance=1.0;this.stallTime=1.0;
   // Newton furniture_stall_retry_*; shorten the Web-only retry exit to avoid excessive travel.
-  this.stallZGap=.10;this.stallZMotion=.03;this.stallRootMotion=.03;
+  this.stallZMotion=.03;this.stallRootMotion=.03;
   // A stall retry starts OUTSIDE the furniture footprint. Do not require
   // reaching the distant generic exit waypoint: release Furniture as soon
   // as the root makes this much outward progress while safely clear.
@@ -458,10 +458,11 @@ export class FurnitureController{
    const inside=this.scene.lookupWorld(this.id,root)[1];
    const pair=this.worldPair();
    const targetZ=pair?.[0]?.[2];
-   // Newton: only a stalled climb OUTSIDE the occupied footprint, with the
-   // root target >= 0.10m higher, may trigger the automatic retry sequence.
-   // Also track XY displacement to avoid false stalls while walking around.
-   if(!inside&&Number.isFinite(targetZ)&&targetZ-root[2]>=this.stallZGap){
+   // Automatic retry requires a valid Furniture root target and a stalled
+   // root OUTSIDE the occupied footprint. Do NOT gate on the height gap
+   // between the target and current root: even near-level/below-root goals
+   // can become stuck. Keep the XY/Z motion and target-change guards.
+   if(!inside&&Number.isFinite(targetZ)){
     let w=this._activeWindow;
     if(!w||Math.abs(w.targetZ-targetZ)>this.stallZMotion){
      w={t:elapsed,targetZ,loZ:root[2],hiZ:root[2],loX:root[0],hiX:root[0],loY:root[1],hiY:root[1]};

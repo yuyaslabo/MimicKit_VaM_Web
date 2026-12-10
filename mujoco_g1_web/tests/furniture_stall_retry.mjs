@@ -50,14 +50,37 @@ const moving=activeController();
 for(let n=0;n<=15;n++)moving.update([.9+.04*n,.05,.30],0,1000+n*150);
 assert.equal(moving.stage,'active');
 
-// 3: No retry when already inside the selected furniture, or if the target
-// height is too close to the root.
+// 3: No retry from the occupied footprint. Outside + stalled should
+// trigger regardless of the difference between root and root-target height.
 const inside=activeController();
 for(let n=0;n<6;n++)inside.update([0,0,.3],0,1000+n*350);
 assert.equal(inside.stage,'active');
-const gap=activeController();gap.pair=[[0,0,.37],[0,0,1.2]];
-for(let n=0;n<6;n++)gap.update([.9,0,.30],0,1000+n*350);
-assert.equal(gap.stage,'active');
+for(const targetHeight of [.37, .30, .20]){
+ const gap=activeController();gap.pair=[[0,0,targetHeight],[0,0,1.2]];
+ assert.equal(gap.update([.9,0,.30],0,1000),true);
+ assert.equal(gap.update([.9,0,.30],0,2001),true);
+ assert.equal(gap.stage,'exit',`target root Z=${targetHeight} should not gate stalled retry`);
+ assert.equal(gap._stallRetryKey,aid);
+}
+// Changing the target Z during an apparent stall still restarts the timer:
+// only the target-relative HEIGHT GAP gate has been removed.
+const changingGoal=activeController();
+changingGoal.update([.9,0,.30],0,1000);
+changingGoal.pair=[[0,0,.40],[0,0,1.2]];
+changingGoal.update([.9,0,.30],0,1800);
+assert.equal(changingGoal.stage,'active');
+changingGoal.update([.9,0,.30],0,2700);
+assert.equal(changingGoal.stage,'active');
+changingGoal.update([.9,0,.30],0,2801);
+assert.equal(changingGoal.stage,'exit');
+// Vertical root motion is still progress and should reset stall detection.
+const vertical=activeController();
+vertical.update([.9,0,.30],0,1000);
+vertical.update([.9,0,.34],0,1600);
+vertical.update([.9,0,.34],0,2100);
+assert.equal(vertical.stage,'active');
+vertical.update([.9,0,.34],0,2601);
+assert.equal(vertical.stage,'exit');
 
 // 4: A user-requested exit still completes solely on clearance and does not
 // create an automatic retry lock.
@@ -115,4 +138,4 @@ transverse.update([.9,0,.30],0,2050);
 assert.equal(transverse.stage,'exit');
 assert.equal(transverse.update([.9,.35,.30],0,2200),true,'sideways motion must not count as outward retreat');
 assert.equal(transverse.stage,'exit');
-console.log('PASS furniture stall retry: 0.20m short outward clearance exit, no 1.0m extension, preserves reapproach and transfer');
+console.log('PASS furniture stall retry: height gap not required, root XY/Z progress + goal-change guards retained, 0.20m short exit, no extension, preserves reapproach and transfer');

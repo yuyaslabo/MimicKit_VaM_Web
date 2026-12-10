@@ -306,10 +306,13 @@ Verification: `node tests/newton_approach_parity.mjs`,
 
 ### Furniture stall retry / automatic reapproach (2026-12-10)
 
-When Furniture is active but the root is outside the selected occupied footprint,
-its root target is at least 0.10 m higher, and the root remains nearly stationary
-for 1.0 s (Z range <=0.03 m and XY range <=0.03 m), the browser starts a Newton-style
-**STALL RETRY** instead of remaining stuck in the Furniture policy.
+When Furniture is active, the root is outside the selected occupied footprint,
+and the root remains nearly stationary for 1.0 s (Z range <=0.03 m and
+XY range <=0.03 m), the browser starts a Newton-style **STALL RETRY** instead
+of remaining stuck in the Furniture policy. The root-to-target height difference
+is **not** an admission condition: a goal at, near, above, or below the root can
+all trigger retry if the stall is otherwise valid. Target Z changes continue to
+restart the stall timer.
 
 The **same Furniture policy** first pursues a generated exit pair. For this
 automatic retry only, exit completes once the root is outside all registered
