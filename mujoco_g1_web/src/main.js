@@ -1229,6 +1229,7 @@ function updateScene(){
 }
 function initGUI(){
  gui=new GUI({title:'MimicKit / MuJoCo'});
+ gui.close();
  gui.add({reset:resetHumanoid},'reset').name('Reset');
  // Camera follow works with and without the VaM Bridge. No HMD coupling.
  const cam=gui.addFolder('Camera');
