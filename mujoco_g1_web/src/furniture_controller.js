@@ -20,6 +20,10 @@ export class FurnitureController{
   // Each stalled ordinary exit extends the root/head retreat waypoint by
   // 1.0m of travel, NOT a 1.0m exclusion shell around furniture colliders.
   this.exitStallTime=1.0;this.exitExtraDistance=1.0;this.stallTime=1.0;
+  // Smooth only the extra retreat distance applied by an ordinary exit STALL.
+  // The original exit target is still selected immediately; each +1.0m
+  // extension then moves both root/head targets with an eased transition.
+  this.exitTargetTransitionSeconds=.8;this._exitTargetMotion=null;
   // Newton furniture_stall_retry_*; shorten the Web-only retry exit to avoid excessive travel.
   this.stallZMotion=.03;this.stallRootMotion=.03;
   // A stall retry starts OUTSIDE the furniture footprint. Do not require
@@ -31,7 +35,7 @@ export class FurnitureController{
   this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,
     active:false,localPosition:null,localFacing:null,worldTarget:null,worldFacing:null};
  }
- reset(){this.stage='idle';this.id=null;this.pair=null;this.exitPair=null;this.locked=null;this.manualTarget=null;this.manualFacing=null;this.walkingOverride=null;this._exitWindow=null;this._activeWindow=null;this._stallRetryKey=null;this._stallExit=false;this._stallExitStart=null;this._stallExitDir=null;this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,active:false,localPosition:null,localFacing:null,worldTarget:null,worldFacing:null};}
+ reset(){this.stage='idle';this.id=null;this.pair=null;this.exitPair=null;this.locked=null;this.manualTarget=null;this.manualFacing=null;this.walkingOverride=null;this._exitWindow=null;this._exitTargetMotion=null;this._activeWindow=null;this._stallRetryKey=null;this._stallExit=false;this._stallExitStart=null;this._stallExitDir=null;this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,active:false,localPosition:null,localFacing:null,worldTarget:null,worldFacing:null};}
  get active(){return this.stage==='active'||this.stage==='exit';}
  status(){
   if(this.stage==='exit'&&this.locked!==null&&this.locked!==this.id)
@@ -49,6 +53,7 @@ export class FurnitureController{
    // selection becomes a queued entry, never an immediate policy jump.
    const from=this.id;
    this.stage='exit';
+   this._exitTargetMotion=null;
    if(this.lastRoot)this.exitPair=this.findExit(this.lastRoot,this.lastHeading,this.exitDistance);
    this._exitWindow=null;this._activeWindow=null;
    console.log(`[Furniture] ${from===id?'REAPPROACH':'TRANSFER'} atom=${from} -> ${id}; EXITING first`);
@@ -65,7 +70,7 @@ export class FurnitureController{
  requestExit(root,heading){
   this._stallRetryKey=null;this._stallExit=false;this._stallExitStart=null;this._stallExitDir=null;this._activeWindow=null;
   if(this.stage==='turn'||this.stage==='approach'||this.stage==='pending'){this.reset();return true;}
-  if(this.active){this.locked=null;this.manualTarget=null;this.manualFacing=null;this.stage='exit';this.exitPair=this.findExit(root,heading,this.exitDistance);this._exitWindow=null;return true;}
+  if(this.active){this.locked=null;this.manualTarget=null;this.manualFacing=null;this.stage='exit';this._exitTargetMotion=null;this.exitPair=this.findExit(root,heading,this.exitDistance);this._exitWindow=null;return true;}
   return false;
  }
  requestRefresh(root,heading){
@@ -235,6 +240,23 @@ export class FurnitureController{
   }
   return best;
  }
+ // A stall extension changes only the desired target. The actual 292D
+ // observation receives the interpolated pair, never a 1m teleport.
+ _startExitTargetTransition(goal,elapsed){
+  if(!this.exitPair){this.exitPair=goal;this._exitTargetMotion=null;return;}
+  this._exitTargetMotion={from:this.exitPair.map(p=>p.slice()),
+   to:goal.map(p=>p.slice()),start:elapsed};
+ }
+ _updateExitTargetTransition(elapsed){
+  const m=this._exitTargetMotion;if(!m)return;
+  const duration=Math.max(1e-3,this.exitTargetTransitionSeconds);
+  const progress=(elapsed-m.start)/duration;
+  const t=progress>=1-1e-9?1:Math.max(0,Math.min(1,progress));
+  const eased=t*t*(3-2*t); // smoothstep: no velocity jump at either end
+  this.exitPair=m.from.map((p,i)=>p.map((value,j)=>
+   value+(m.to[i][j]-value)*eased));
+  if(t>=1){this.exitPair=m.to;this._exitTargetMotion=null;}
+ }
  worldPair(){
   if(!this.active||this.id==null)return null;
   if(this.stage==='exit'&&this.exitPair)return this.exitPair;
@@ -339,6 +361,7 @@ export class FurnitureController{
   this.walkingOverride=null;
   this._activeWindow=null;
   this._exitWindow=null;
+  this._exitTargetMotion=null;
   this.exitPair=null;
   if(id!==locked){
    // Do not consume the lock on the intended furniture. Its manualTarget
@@ -488,7 +511,7 @@ export class FurnitureController{
       this._stallExitDir=norm2([escape[0][0]-root[0],escape[0][1]-root[1]]);
       this.locked=this.id;
       this.manualTarget=null;this.manualFacing=null;
-      this.stage='exit';this.exitPair=escape;this._exitWindow=null;
+      this.stage='exit';this.exitPair=escape;this._exitTargetMotion=null;this._exitWindow=null;
       console.log(`[Furniture] STALL RETRY atom=${this.id}; EXITING target=${escape[0].map(v=>v.toFixed(3))}`);
      }else{
       console.warn(`[Furniture] STALL RETRY atom=${this.id}; no safe exit target, keeping Furniture`);
@@ -497,6 +520,9 @@ export class FurnitureController{
    }else this._activeWindow=null;
   }
   if(this.stage==='exit'){
+   // Apply the scheduled smooth retreat before testing this tick for a new
+   // stall extension. Both root/head references move in sync over 0.8s.
+   this._updateExitTargetTransition(elapsed);
    // Mirror Newton's ordinary exit completion: the root must be OUTSIDE the
    // compound shape and clear of its XY obstacle footprint. Do not require
    // reaching a particular exit waypoint: stall fallback moves that waypoint
@@ -548,7 +574,7 @@ export class FurnitureController{
       const requestedDistance=Math.max(w.minDist,currentDistance)+this.exitExtraDistance;
       const farther=this.findExit(root,heading,requestedDistance);
       if(farther){
-       this.exitPair=farther;
+       this._startExitTargetTransition(farther,elapsed);
        w.minDist=requestedDistance;
       }
       console.log(`[Furniture] atom=${this.id} exit stalled, +${this.exitExtraDistance.toFixed(2)}m target${farther?"":" unavailable"}`);

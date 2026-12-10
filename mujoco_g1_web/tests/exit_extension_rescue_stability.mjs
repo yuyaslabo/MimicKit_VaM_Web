@@ -25,12 +25,24 @@ function furniture(){
  assert(requested,'stalled exit should search for farther target');
  assert(Math.abs(requested.minDist-2.20)<1e-6,`expected original waypoint (1.20m) + 1.0m = 2.20m, got ${requested.minDist}`);
  assert.equal(requested.extra,0,'distance extension must not accidentally impose extra 1.0m solid clearance');
- assert(Math.abs(c.exitPair[0][0]-2.20)<1e-6);
+ // The target must NOT jump on the exact stall tick.
+ assert(Math.abs(c.exitPair[0][0]-1.20)<1e-6,'stall tick must keep the currently displayed waypoint');
+ assert.equal(c._exitTargetMotion.to[0][0],2.20,'new +1m target is scheduled');
+ c.update([0,0,.7],0,2450);
+ assert(Math.abs(c.exitPair[0][0]-1.70)<1e-6,'root interpolates halfway through 0.8s ease');
+ assert(Math.abs(c.exitPair[1][0]-1.70)<1e-6,'head must smoothly follow the same XY');
+ c.update([0,0,.7],0,2850);
+ assert(Math.abs(c.exitPair[0][0]-2.20)<1e-6,'first extension reaches its final waypoint');
+ assert.equal(c._exitTargetMotion,null,'completed interpolation clears the transition');
  // A second stalled interval adds exactly another metre to both targets.
  c.update([0,0,.7],0,3150);
  assert(Math.abs(requested.minDist-3.20)<1e-6,'second exit stall extends +1.0m again');
+ assert(Math.abs(c.exitPair[0][0]-2.20)<1e-6,'second stall must not teleport root');
+ c.update([0,0,.7],0,3550);
+ assert(Math.abs(c.exitPair[0][0]-2.70)<1e-6);
+ assert(Math.abs(c.exitPair[1][0]-2.70)<1e-6,'head XY matches smoothed root XY');
+ c.update([0,0,.7],0,3950);
  assert(Math.abs(c.exitPair[0][0]-3.20)<1e-6);
- assert(Math.abs(c.exitPair[1][0]-3.20)<1e-6,'head XY matches extended root XY');
  // When the farther point is unavailable, preserve the last safe target.
  c.findExit=()=>null;
  c.update([0,0,.7],0,4250);
@@ -84,4 +96,4 @@ function mockScene(boxes){
  assert.equal(p.rescue,null,'full clear path releases rescue');
  assert.equal(p.mode,'DIRECT','restores normal longer-lookahead mode');
 }
-console.log('PASS extended furniture fallback +1.0m per stall and rescue persistence/regression');
+console.log('PASS smoothed furniture fallback +1.0m per stall and rescue persistence/regression');
