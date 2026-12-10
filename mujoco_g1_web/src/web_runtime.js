@@ -40,7 +40,7 @@ export class PolicyRouter{
   this.stand=cfg.recovery_stand_height??0.65;
   this.standSteps=cfg.recovery_stand_steps??10;
   this.noiseEnabled=cfg.action_noise_enabled??true;
-  this.noiseStd=cfg.action_noise_std??0.0025;
+  this.noiseStd=cfg.action_noise_std??0.0100;
   this.noiseMs=cfg.action_noise_correlation_ms??180;
   this.noiseFrequency=cfg.action_noise_control_freq??30;
   this.aStd=new Array(29).fill(1);
