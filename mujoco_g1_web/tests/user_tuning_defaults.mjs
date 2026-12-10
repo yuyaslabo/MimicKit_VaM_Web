@@ -4,6 +4,7 @@ import {SafeTargetPlanner} from '../src/target_navigation.js';
 
 const main=fs.readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
 assert.match(main,/const ARM_KD_SCALE = 1\.5;/);
+assert.match(main,/gui\.close\(\)/,'main panel starts collapsed');
 assert.match(main,/const cameraFollow=\{enabled:true,smoothTime:\.20,heightOffset:\.05\};/);
 assert.match(main,/const safeNavInfo=\{mode:'DIRECT',obstacles:0,clearance:\.20,/);
 assert.match(main,/MeshStandardMaterial\(\{color:0x8bad68,roughness:\.82,transparent:true,opacity:1\.0\}\)/);

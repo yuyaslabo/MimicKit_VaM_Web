@@ -73,11 +73,11 @@ const at=(p,goal)=>{
  const fscene=new FurnitureScene(new Map([[id,new FurnitureAsset(id,[{pos:[0,0,.225],half:[.6,.45,.225],quat:[0,0,0,1]}])]]));
  fscene.active.set(id,{pos:[0,0,0],quat:[0,0,0,1]});
  const ctrl=new FurnitureController(fscene);
- assert.equal(ctrl.exitExtraDistance,1.15);
+ assert.equal(ctrl.exitExtraDistance,1.0);
  ctrl.id=id;ctrl.stage='exit';ctrl.exitPair=[[1.2,0,.75],[1.2,0,1.2]];
  let request=0;
  ctrl.findExit=(root,heading,minDist)=>{request=minDist;return [[minDist,0,.75],[minDist,0,1.2]];};
  ctrl.update([0,0,.7],0,1000);ctrl.update([0,0,.7],0,2050);
- assert(Math.abs(request-2.35)<1e-6);
+ assert(Math.abs(request-2.20)<1e-6);
 }
-console.log('PASS direct path precedence, partial .40m shell escape, solid-interior protection, blocker retention, stale rescue reset and +1.15m furniture exit');
+console.log('PASS direct path precedence, partial .40m shell escape, solid-interior protection, blocker retention, stale rescue reset and +1.0m furniture exit');

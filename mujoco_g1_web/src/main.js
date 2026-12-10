@@ -12,9 +12,19 @@ import {HMDTargetController,SafeTargetPlanner} from './target_navigation.js';
 import {readContactSupport} from './contact_support.js';
 import {OfflineFurnitureDemo,demoBasicTargetDirection} from './offline_demo.js';
 import {followCameraRoot} from './camera_follow.js';
+import {StallNoiseFallback} from './recovery_stall_noise.js';
 
 let mujoco, model, data, humanoidData = {}, policyMetadata={}, onnxSessions={};
-const policyRouter=new PolicyRouter();
+// Baseline OU action noise. This remains adjustable in the existing GUI.
+const policyRouter=new PolicyRouter({action_noise_std:.01});
+// Recovery and Furniture EXIT only: after a stall, gradually increase OU
+// action noise from the GUI baseline (.01 by default) to at most .08.
+// Noise returns to baseline when the root moves/rotates, or the mode ends.
+const stallNoiseFallback=new StallNoiseFallback({
+  stallMs:2000, furnitureExitStallMs:1000, rampMs:5000, cooldownMs:2000,
+  positionM:.07, rotationDeg:20, escapePositionM:.12, escapeRotationDeg:30,
+  maxStd:.08
+});
 const bridge=new BridgeClient();
 let furnitureScene=null, furnitureController=null, furnitureAssets=new Map(), furnitureVisual=[];
 let offlineDemo=null;
@@ -739,7 +749,7 @@ async function runPolicy(mode,obs){
  const result=await onnxSessions[mode].run({obs:tensor});
  const a=result.action.data;
  if(a.length!==29||!Array.from(a).every(Number.isFinite))throw Error(`${mode}: invalid action`);
- return policyRouter.applyOu(a);
+ return policyRouter.applyOu(a,stallNoiseFallback.effectiveStd(policyRouter.noiseStd));
 }
 function resetTrackingAtDemoBoundary(started,root){
  // Avoid using VRH1 samples/forces from a previous connection, and make a
@@ -949,7 +959,7 @@ function resetHumanoid(){
  mujoco.mj_forward(model,data);
  commandedAction=Float32Array.from(init);drivenAction=Float32Array.from(init);
  currentAction=null;simulationSeconds=0;accum=0;physTick=0;resetGrace=120;
- policyRouter.reset();furnitureController?.reset();hmdTarget.reset();
+ policyRouter.reset();stallNoiseFallback.reset();furnitureController?.reset();hmdTarget.reset();
  offlineDemo?.robotReset(Array.from(data.qpos.slice(0,3)),performance.now());
  safePlanner?.reset();safePlannerSuspended=false;
  safeTargetXY.x=targetXY.x;safeTargetXY.y=targetXY.y;
@@ -1229,7 +1239,7 @@ function updateScene(){
 }
 function initGUI(){
  gui=new GUI({title:'MimicKit / MuJoCo'});
- gui.close();
+ gui.close(); // Start collapsed; click the title bar to expand.
  gui.add({reset:resetHumanoid},'reset').name('Reset');
  // Camera follow works with and without the VaM Bridge. No HMD coupling.
  const cam=gui.addFolder('Camera');
@@ -1359,6 +1369,21 @@ async function mainLoop(stamp){
       const furnitureActive=furnitureController.update(cur.rootPos,heading,performance.now(),hmd,
             !policyRouter.recovering && cur.rootPos[2]>=policyRouter.fall,[targetXY.x,targetXY.y]);
       const mode=policyRouter.choose(cur.rootPos[2],furnitureActive);
+      // Furniture is eligible only during EXIT; active/approach/turn stages
+      // and Walking always use the GUI baseline. No GUI slider mutation.
+      const noiseMode=!policyEnabled||!policyRouter.noiseEnabled?'disabled':
+        mode==='recovery'?'recovery':
+        mode==='furniture'&&furnitureController.stage==='exit'?'furniture_exit':'disabled';
+      const noiseTransition=stallNoiseFallback.update(
+        noiseMode,cur.rootPos,cur.rootRot,performance.now());
+      if(noiseTransition==='boost'){
+        console.log(`[Stall Noise] ${noiseMode} root stalled; OU StdDev ramps from ${policyRouter.noiseStd.toFixed(3)} toward ${stallNoiseFallback.maxStd.toFixed(3)}`);
+      }else if(noiseTransition==='normal'){
+        // Clear the high-amplitude OU state so it cannot bleed into normal
+        // Furniture, Walking, or the next Recovery action.
+        policyRouter.resetNoise();
+        console.log(`[Stall Noise] OU StdDev -> ${policyRouter.noiseStd.toFixed(3)} (GUI baseline)`);
+      }
       updateSafeTarget(cur);
       furnitureStatus.active=furnitureController.status();
       furnitureStatus.bridge=bridge.state;

@@ -90,8 +90,8 @@ assert.equal(impossible.stage,'active');
 assert.equal(impossible._stallRetryKey,null);
 
 
-// 7: Retry exit fallback must NOT repeatedly push the target 1.25m away.
-// Ordinary manual exit still uses the unchanged 1.25m extension (tested
+// 7: Retry exit fallback must NOT repeatedly push the target 1.0m away.
+// Ordinary manual exit still uses the unchanged 1.0m extension (tested
 // separately in exit_extension_rescue_stability.mjs).
 const noExtend=activeController();
 noExtend.update([.9,0,.30],0,1000);
@@ -104,7 +104,7 @@ noExtend.findExit=(...args)=>{replanCalls++;return findExitOriginal(...args);};
 noExtend.update([.9,0,.30],0,3100);
 assert.equal(noExtend.stage,'exit');
 assert.deepEqual(noExtend.exitPair[0],originalGoal,'retry exit must hold the original nearby goal');
-assert.equal(replanCalls,0,'stall retry must not trigger 1.25m exit-extension search');
+assert.equal(replanCalls,0,'stall retry must not trigger 1.0m exit-extension search');
 
 // 8: Displacement across the robot but NOT along the retreat direction
 // cannot prematurely finish a retry. Safety also requires all furniture
@@ -115,4 +115,4 @@ transverse.update([.9,0,.30],0,2050);
 assert.equal(transverse.stage,'exit');
 assert.equal(transverse.update([.9,.35,.30],0,2200),true,'sideways motion must not count as outward retreat');
 assert.equal(transverse.stage,'exit');
-console.log('PASS furniture stall retry: 0.20m short outward clearance exit, no 1.15m extension, preserves reapproach and transfer');
+console.log('PASS furniture stall retry: 0.20m short outward clearance exit, no 1.0m extension, preserves reapproach and transfer');

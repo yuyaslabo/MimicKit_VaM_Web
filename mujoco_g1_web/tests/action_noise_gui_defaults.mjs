@@ -45,5 +45,5 @@ try{
 }finally{Math.random=originalRandom;}
 const scene={active:new Map(),assets:new Map()};
 assert.equal(new SafeTargetPlanner(scene).nearEscapeStep,.4);
-assert.equal(new FurnitureController(scene).exitExtraDistance,1.15);
-console.log('PASS VFC1 enabled; shortened UI labels; OU GUI/normalization/disable/rate; 1.15 exit and .40 near escape');
+assert.equal(new FurnitureController(scene).exitExtraDistance,1.0);
+console.log('PASS VFC1 enabled; shortened UI labels; OU GUI/normalization/disable/rate; 1.0 exit and .40 near escape');

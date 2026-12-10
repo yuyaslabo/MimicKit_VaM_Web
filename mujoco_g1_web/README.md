@@ -1,4 +1,4 @@
-> **Current user-tuned defaults (2026-12-10):** Arm Kd multiplier **1.5**, furniture opacity **1.0**, Walking safe clearance **0.20 m**, near escape step **0.40 m**, camera follow **ON** (smooth 0.20 s, offset +0.05 m). Older notes below document historical values.
+> **Current user-tuned defaults (2026-12-10):** Arm Kd multiplier **1.5**, furniture opacity **1.0**, Walking safe clearance **0.20 m**, near escape step **0.40 m**, camera follow **ON** (smooth 0.20 s, offset +0.05 m), OU action-noise baseline **0.01**. Older notes below document historical values.
 
 # MimicKit — MuJoCo WASM / Three policies / Newton-style Servo
 
@@ -508,8 +508,9 @@ python tests/test_bridge_contact_height.py
   `VaM Height (Bridge)` to avoid overlapping text on small screens.
 - Added `Action Noise (OU)` folder for all three policies: `Enabled`,
   `StdDev` (0–0.1000 in **normalized action units**), and `Corr. ms`
-  (0–1000ms). The existing runtime default remains `StdDev=0.0025`,
-  `Corr. ms=180`; `0.025` can be selected for the earlier stronger Web OU
+  (0–1000ms). The current app configures a baseline `StdDev=0.01`
+  (`PolicyRouter` library fallback remains `0.0025`), with `Corr. ms=180`;
+  `0.025` can be selected for the earlier stronger Web OU
   setting. Noise is added before baked ONNX action unnormalization using
   each action's `a_std`. Switching noise OFF clears its OU state. The noise
   time step follows the selected policy control interval.
@@ -615,3 +616,48 @@ These overrides supersede the earlier historical defaults described above:
 - `src/main.js`: `cameraFollow = {enabled: true, smoothTime: 0.20, heightOffset: 0.05}`.
 
 These settings do not alter the ONNX policies, Bridge protocol, geometry, or servo Kp.
+
+## Historical: Recovery stall temporary OU noise fallback (2026-12-10, superseded)
+
+When the Recovery policy is active and the root position (within 7 cm) and root
+rotation (within 20 degrees) do not make progress for **2 seconds**, the policy
+uses temporary **OU StdDev 0.04** for up to **2.5 seconds**. It returns to the
+normal **StdDev 0.01** (or the current GUI `Action Noise (OU) > StdDev` value)
+when root displacement exceeds 12 cm, rotation exceeds 30 degrees, the boost
+expires, or the policy changes. A 2-second cooldown prevents constant boosting.
+
+The GUI baseline is **not overwritten** by fallback. OU state is reset when
+leaving boost, preventing residual high noise from affecting Walking/Furniture.
+The global `Action Noise (OU) > Enabled` toggle also disables fallback.
+Tune thresholds and durations in `src/main.js` (`recoveryNoiseFallback`),
+and change the detection implementation in `src/recovery_stall_noise.js`.
+The servo/observations/policy ONNX/furniture controller are unchanged.
+
+## Progressive Recovery / Furniture EXIT noise fallback (2026-12-11, current)
+
+- The ordinary **Action Noise (OU) StdDev** is **0.01** by default and can still be
+  changed from the GUI. **Walking, Furniture ACTIVE, TURN and APPROACH do not receive a boost.**
+- Recovery: when root position stays within **0.07 m** and root rotation within
+  **20 degrees** for **2.0 s**, start a continuous linear OU noise ramp.
+- Furniture EXIT (manual exit, transfer exit, or stall-retry exit): the same
+  stationary checks trigger after **1.0 s**. Only the EXIT phase is eligible.
+- From the moment a stall is detected, noise increases from the current GUI
+  baseline toward **0.08 over 5.0 s**. For a baseline of **0.01**, the values
+  are 0.01 at activation, 0.024 after 1 s, 0.045 after 2.5 s, and 0.08 after 5 s.
+  An ongoing stall holds at 0.08; there is no fixed 2.5 s cutoff.
+- When the root moves **0.12 m** or rotates **30 degrees** relative to boost
+  onset, or when the policy leaves Recovery/Furniture EXIT, immediately
+  restore the GUI baseline and reset OU state. A **2 s cooldown** suppresses
+  immediate reactivation after movement. This uses actual wall-clock elapsed
+  time on policy updates, not number of simulation frames.
+- For an ordinary stalled furniture EXIT, the root **and head** target XY are
+  re-planned another **1.0 m** away every **1.0 s** of no XY progress (formerly
+  1.15 m). If geometry disallows the next target, preserve the last safe pair.
+  The short automatic stall-retry escape retains its existing **0.20 m**
+  outward-travel completion rule, without repeated target extensions.
+- Settings: `src/main.js` (`stallNoiseFallback`),
+  `src/recovery_stall_noise.js` (progressive ramp), and
+  `src/furniture_controller.js` (`exitExtraDistance=1.0`).
+- The right `MimicKit / MuJoCo` panel starts collapsed (`gui.close()`) and
+  can still be opened with the title bar. No other policy or bridge behavior
+  was modified.

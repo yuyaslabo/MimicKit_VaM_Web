@@ -17,10 +17,9 @@ export class FurnitureController{
   // Offline demo only: permit randomized initial furniture head targets from
   // 0 to 90 degrees. Null retains the normal 60/72.5/85 degree candidates.
   this.demoHeadAngleRange=null;this.demoRandom=Math.random;
-  // After a stalled exit, move the next retreat waypoint at least another
-  // 1.25m away.  This is an extension of travel distance, NOT an additional
-  // 1.25m exclusion shell around every furniture collider.
-  this.exitStallTime=1.0;this.exitExtraDistance=1.15;this.stallTime=1.0;
+  // Each stalled ordinary exit extends the root/head retreat waypoint by
+  // 1.0m of travel, NOT a 1.0m exclusion shell around furniture colliders.
+  this.exitStallTime=1.0;this.exitExtraDistance=1.0;this.stallTime=1.0;
   // Newton furniture_stall_retry_*; shorten the Web-only retry exit to avoid excessive travel.
   this.stallZGap=.10;this.stallZMotion=.03;this.stallRootMotion=.03;
   // A stall retry starts OUTSIDE the furniture footprint. Do not require
@@ -505,7 +504,7 @@ export class FurnitureController{
       this.scene.outsideClearance(id,root,this.exitClearance));
    // Stall retry often starts OUTSIDE the occupied footprint, potentially
    // already clear by 0.15 m. Avoid immediate success, but do not chase the
-   // generic 0.60 m exit waypoint (or its 1.25 m stall extension). Make a
+   // generic 0.60 m exit waypoint (or its 1.0 m stall extension). Make a
    // short, deliberate displacement along the originally chosen safe exit
    // ray, then return to Walking/Recovery for the same-furniture reapproach.
    const retryProgress=(this._stallExit&&this._stallExitStart&&this._stallExitDir)?
@@ -543,7 +542,7 @@ export class FurnitureController{
       // and unnecessarily keep the Furniture policy engaged.
       console.log(`[Furniture] STALL RETRY atom=${this.id}; hold nearby exit target (no distance extension)`);
      }else{
-      // Ordinary manual/transferred exit retains the 1.25m extension.
+      // Ordinary manual/transferred exit extends the root/head target by 1.0m per stall.
       const currentDistance=this.exitPair?d2(root,this.exitPair[0]):0;
       const requestedDistance=Math.max(w.minDist,currentDistance)+this.exitExtraDistance;
       const farther=this.findExit(root,heading,requestedDistance);

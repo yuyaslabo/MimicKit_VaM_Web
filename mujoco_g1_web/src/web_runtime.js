@@ -40,7 +40,7 @@ export class PolicyRouter{
   this.stand=cfg.recovery_stand_height??0.65;
   this.standSteps=cfg.recovery_stand_steps??10;
   this.noiseEnabled=cfg.action_noise_enabled??true;
-  this.noiseStd=cfg.action_noise_std??0.0100;
+  this.noiseStd=cfg.action_noise_std??0.0025;
   this.noiseMs=cfg.action_noise_correlation_ms??180;
   this.noiseFrequency=cfg.action_noise_control_freq??30;
   this.aStd=new Array(29).fill(1);
@@ -59,12 +59,13 @@ export class PolicyRouter{
   if(was!==this.recovering)console.log(`[Policy] ${this.mode} root_z=${rootZ.toFixed(3)}`);
   return this.mode;
  }
- applyOu(unnormalizedAction){
+ applyOu(unnormalizedAction, stdOverride=undefined){
   const out=Float32Array.from(unnormalizedAction);
-  if(!this.noiseEnabled||this.noiseStd<=0)return out;
+  const std=stdOverride===undefined?this.noiseStd:stdOverride;
+  if(!this.noiseEnabled||std<=0)return out;
   const tau=this.noiseMs/1000,dt=1/this.noiseFrequency;
   const rho=tau>0?Math.exp(-dt/tau):0;
-  const sigma=this.noiseStd*Math.sqrt(1-rho*rho);
+  const sigma=std*Math.sqrt(1-rho*rho);
   for(let i=0;i<29;i++){
    this.state[i]=rho*this.state[i]+sigma*randNormal();
    // Python adds OU noise BEFORE _a_norm.unnormalize(); exporter already bakes action unnormalization.

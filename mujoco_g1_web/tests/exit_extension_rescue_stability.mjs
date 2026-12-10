@@ -14,7 +14,7 @@ function furniture(){
 }
 {
  const c=furniture();
- assert.equal(c.exitExtraDistance,1.15,'retreat fallback extension 1.15m');
+ assert.equal(c.exitExtraDistance,1.0,'retreat fallback extension 1.0m');
  let requested=null;
  c.findExit=(root,heading,minDist,extra=0)=>{
   requested={minDist,extra};
@@ -23,13 +23,18 @@ function furniture(){
  c.update([0,0,.7],0,1000);
  c.update([0,0,.7],0,2050);
  assert(requested,'stalled exit should search for farther target');
- assert(Math.abs(requested.minDist-2.35)<1e-6,`expected original waypoint (1.20m) + 1.50m = 2.350m, got ${requested.minDist}`);
- assert.equal(requested.extra,0,'distance extension must not accidentally impose extra 1.15m solid clearance');
- assert(Math.abs(c.exitPair[0][0]-2.35)<1e-6);
- // When the farther point is unavailable, keep the existing valid target.
- c.findExit=()=>null;
+ assert(Math.abs(requested.minDist-2.20)<1e-6,`expected original waypoint (1.20m) + 1.0m = 2.20m, got ${requested.minDist}`);
+ assert.equal(requested.extra,0,'distance extension must not accidentally impose extra 1.0m solid clearance');
+ assert(Math.abs(c.exitPair[0][0]-2.20)<1e-6);
+ // A second stalled interval adds exactly another metre to both targets.
  c.update([0,0,.7],0,3150);
- assert(Math.abs(c.exitPair[0][0]-2.35)<1e-6,'failed farther search must preserve existing retreat target');
+ assert(Math.abs(requested.minDist-3.20)<1e-6,'second exit stall extends +1.0m again');
+ assert(Math.abs(c.exitPair[0][0]-3.20)<1e-6);
+ assert(Math.abs(c.exitPair[1][0]-3.20)<1e-6,'head XY matches extended root XY');
+ // When the farther point is unavailable, preserve the last safe target.
+ c.findExit=()=>null;
+ c.update([0,0,.7],0,4250);
+ assert(Math.abs(c.exitPair[0][0]-3.20)<1e-6,'failed farther search must preserve retreat target');
 }
 function mockScene(boxes){
  const active=new Map(),assets=new Map();
@@ -79,4 +84,4 @@ function mockScene(boxes){
  assert.equal(p.rescue,null,'full clear path releases rescue');
  assert.equal(p.mode,'DIRECT','restores normal longer-lookahead mode');
 }
-console.log('PASS extended furniture fallback +1.15m and rescue persistence/regression');
+console.log('PASS extended furniture fallback +1.0m per stall and rescue persistence/regression');
