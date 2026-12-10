@@ -1,0 +1,7 @@
+# Generated runtime / build files
+mujoco_g1_web/node_modules/
+mujoco_g1_web/dist/
+mujoco_g1_web/public/ort/
+mujoco_g1_web/public/mujoco/
+*.log
+.DS_Store
