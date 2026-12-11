@@ -55,7 +55,7 @@ The web version loads **pre-registered furniture collider XML files** at startup
 
 - Windows PC with a modern browser supporting WebAssembly and WebGL.
 - **Virt-A-Mate**, with the compatible receiver, VRHand/HMD and furniture-sync plugins described in the [original MimicKit_VaM project](https://github.com/yuyaslabo/MimicKit_VaM).
-- **VaM Web Bridge** installed locally on the PC running the browser. See [Releases](https://github.com/yuyaslabo/MimicKit_VaM_Web/releases) for available installer packages.
+- **VaM Web Bridge** installed locally on the PC running the browser. See [Releases](https://github.com/yuyaslabo/MimicKit_VaM_Web/releases) for available portable packages.
 - Working local-network connectivity between the Bridge and VaM. A single-PC or dual-PC setup is possible, subject to network configuration.
 
 The browser runs MuJoCo and ONNX inference; the Windows Bridge does **not** run the neural-network policy or the physics simulation.
@@ -64,11 +64,12 @@ The browser runs MuJoCo and ONNX inference; the Windows Bridge does **not** run 
 
 1. Load the following plugins in Virt-A-Mate.
     - `Receiver_mimickit_public.cs` — **Person plugin** for receiving AI character motion.
+    - `ContactFeedback_mimickit_public.cs` — **Person plugin** for transmit the contact state between the VAM body and the VR hand..
     - `VRhand_mimickit_public.cs` — **Scene plugin** for VR controller/HMD data and controls.
     - `Atom_sync_mimickit_public.cs` — **Scene plugin** for furniture Atom transform and collider shape synchronization.
-2. Install and run the **VaM Web Bridge** on the same PC as your browser.
-3. Open **[MimicKit_VaM_Web](https://yuyaslabo.github.io/MimicKit_VaM_Web/)**.
-4. Enable **VaM WebSocket / UDP - Stream enabled** and verify that its status displays **Connected**.
+2. Open **[MimicKit_VaM_Web](https://yuyaslabo.github.io/MimicKit_VaM_Web/)**.
+3. run the **VaM Web Bridge** on the same PC as your browser.
+4. Done.
 
 
 ### Bridge destination IP
