@@ -589,21 +589,27 @@ export class FurnitureController{
    this.approachInfo.nearestDistance=this.scene.nearestOccupied(this.locked,root)?.dist??null;
   return this.active;
  }
- contactRefresh(root,head,heading,contactActive,now){
+ contactRefresh(root,head,heading,contactActive,now,allowHeadAngle=false){
   if(!contactActive||this.stage!=='active'||now<this._refreshAt)return;
   this._refreshAt=now+100;
   const f=this.scene.get(this.id);if(!f||!this.pair)return;
-  const [height,inside]=f.asset.lookup(this.scene.localXY(f,root));if(!inside)return;
+  const [,inside]=f.asset.lookup(this.scene.localXY(f,root));if(!inside)return;
   const cur=this.pair;
-  const oldv=cur[1].map((v,i)=>v-cur[0][i]);const oldElev=Math.atan2(oldv[2],Math.hypot(oldv[0],oldv[1]));
+  const oldv=cur[1].map((v,i)=>v-cur[0][i]);
+  const oldElev=Math.atan2(oldv[2],Math.hypot(oldv[0],oldv[1]));
   const targetLocal=this.scene.localXY(f,root),headLocal=this.scene.localXY(f,head);
   const currentHeadZ=head[2]-f.pose.pos[2]-f.asset.bottom;
   let best=null,cost=Infinity;
+  // Root can be refreshed by any valid CP contact, but the head's elevation
+  // must stay unchanged unless the force came from head/rArm/lArm CP.
+  // When allowed, permit BOTH rising and lying directions (0..90 degrees).
+  const elevations=allowHeadAngle
+    ? [oldElev,...Array.from({length:16},(_,i)=>i*Math.PI/30)]
+    : [oldElev];
   const nearby=f.asset.roots.filter(r=>d2(r,targetLocal)<.35).sort((a,b)=>d2(a,targetLocal)-d2(b,targetLocal)).slice(0,128);
   for(const r of nearby){
-   for(let el=0;el<=oldElev+1e-6;el+=Math.PI/30){
-    const rear=quatRotate(quatConj(f.q),[-Math.cos(heading),-Math.sin(heading),0]);
-    const az=Math.atan2(headLocal[1]-r[1],headLocal[0]-r[0]);
+   const az=Math.atan2(headLocal[1]-r[1],headLocal[0]-r[0]);
+   for(const el of elevations){
     const end=[r[0]+this.headDistance*Math.cos(el)*Math.cos(az),r[1]+this.headDistance*Math.cos(el)*Math.sin(az),r[2]+this.headDistance*Math.sin(el)];
     const score=(Math.hypot(r[0]-targetLocal[0],r[1]-targetLocal[1],r[2]-(root[2]-f.pose.pos[2]-f.asset.bottom))+
                  Math.hypot(end[0]-headLocal[0],end[1]-headLocal[1],end[2]-currentHeadZ))*.5;

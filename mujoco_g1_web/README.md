@@ -664,3 +664,35 @@ The servo/observations/policy ONNX/furniture controller are unchanged.
 - The right `MimicKit / MuJoCo` panel starts collapsed (`gui.close()`) and
   can still be opened with the title bar. No other policy or bridge behavior
   was modified.
+
+## Reset the agent when the VaM Bridge connects
+
+Every successful new WebSocket connection, including reconnects, stops
+the Offline Demo and resets the MuJoCo agent using the same `Reset` logic
+as the existing GUI button. This returns the Root to the original standing
+pose at `(x=0, y=0, z≈0.8m)`, clears joint/root velocity, torque and grab
+state, resets policy and stall-noise histories, and starts the live walking
+target 0.5m ahead. An incoming `ENV1` pose update does **not** reset the
+agent; neither does any subsequent frame while the socket remains open.
+The registered live furniture geometry and camera-follow UI are unchanged.
+
+## Furniture VFC1 Head-angle gate (current)
+
+In the active Furniture policy, fresh VFC1 forces applied to **any mapped CP**
+may refresh the **Root target**. The **Head elevation** target is refreshed
+only when an actual VFC1 force acts on one of these fixed CPs:
+
+- **head (CP 2)**
+- **rArm (CP 11)**
+- **lArm (CP 12)**
+
+There is **no CP height or shoulder-height comparison**. Hand CPs 3/4 and
+elbow CPs 7/8 never refresh the Head angle, even when raised above the
+shoulders. Shoulder CPs 15/16 and toe CPs 17/18 remain excluded from the
+existing physics mapping and therefore cannot trigger updates.
+
+Eligible VFC1 contact allows Head elevation updates in **both** directions
+through **0–90 degrees**. The previous elevation remains a valid candidate
+to avoid unnecessary changes. Only fresh, enabled, above-deadzone,
+force-producing mapped CPs qualify. Root/head search, update cadence, force
+magnitudes, direct VR Grab and manual/right-double Head refresh are unchanged.

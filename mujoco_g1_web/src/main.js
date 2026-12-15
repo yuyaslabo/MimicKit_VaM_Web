@@ -13,6 +13,7 @@ import {readContactSupport} from './contact_support.js';
 import {OfflineFurnitureDemo,demoBasicTargetDirection} from './offline_demo.js';
 import {followCameraRoot} from './camera_follow.js';
 import {StallNoiseFallback} from './recovery_stall_noise.js';
+import {furnitureContactGate} from './furniture_contact_gate.js';
 
 let mujoco, model, data, humanoidData = {}, policyMetadata={}, onnxSessions={};
 // Baseline OU action noise. This remains adjustable in the existing GUI.
@@ -1427,8 +1428,15 @@ async function mainLoop(stamp){
        }
       if(furnitureController.active){
        const head=[data.xpos[3*headBodyId],data.xpos[3*headBodyId+1],data.xpos[3*headBodyId+2]];
-       const activeContact=performance.now()-bridge.contactAt<150&&bridge.contact.some(x=>Math.abs(x)>.00003);
-       furnitureController.contactRefresh(cur.rootPos,head,heading,activeContact,performance.now());
+       const contactNow=performance.now();
+       const contact=furnitureContactGate({
+         packet:bridge.contact,receivedAt:bridge.contactAt,now:contactNow,
+         config:contactConfig,cpBodyMap:CONTACT_BODY_MAP,legCPIds:CONTACT_LEG_IDS,
+         bodyMap
+       });
+       // Any applied VFC1 force may update the Root target. Only VFC1 force on CP head/rArm/lArm (2/11/12) may also change Head elevation.
+       furnitureController.contactRefresh(cur.rootPos,head,heading,
+         contact.rootActive,contactNow,contact.headAngleActive);
       }
    }
    applyServoTargets();applyContactForces();mujoco.mj_step(model,data);
