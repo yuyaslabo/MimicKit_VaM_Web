@@ -52,11 +52,13 @@ const seat=box([0,0,.225],[.6,.45,.225]);
 // An explicit selection while Furniture is active must use the most recently
 // received agent heading, not the former hard-coded heading=0.
 {
- const {c}=setup([seat]);
+ const {c,scene}=setup([seat]);
  c.update([0,0,.72],Math.PI/2,1000);
  assert(c.enter(id));
  assert.equal(c.stage,'exit');
- assert(c.exitPair[0][1]>.8&&Math.abs(c.exitPair[0][0])<.06,
+ assert(c.exitPair[0][1]>.7&&Math.abs(c.exitPair[0][0])<.06,
   `manual re-selection must use current +Y heading: ${c.exitPair[0]}`);
+ assert(scene.outsideClearance(id,c.exitPair[0],c.ordinaryExitTargetClearance),
+  'manual exit target must be 0.30m clear of furniture');
 }
 console.log('PASS Furniture forward-first exit: agent heading, tall backrest side/rear fallback, embedded-root fallback, root/head XY and transfer heading');

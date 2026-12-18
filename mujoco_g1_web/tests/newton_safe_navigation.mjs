@@ -36,7 +36,7 @@ const wide=new SafeTargetPlanner(mockScene([.15,1.5,.4],[1,0,0]));
 let first=wide.resolve([0,0,.8],[3,0],null,true,null,1);
 let second=wide.resolve([0,0,.8],[3,0],null,true,null,2.6);
 assert(wide.rescue?.active,'Newton stall timer engages rescue at 1.5s');
-assert.equal(wide.mode,'RESCUE WALL',`expected wide-wall route; got ${wide.mode}`);
+assert.equal(wide.mode,'RESCUE A*',`expected A* rescue route; got ${wide.mode}`);
 assert(Math.abs(wide.routeCache.point[1])>.55,'lateral wall-follow raw waypoint');
 assert(Math.abs(second[1])>0,'smoothed wall-follow begins moving laterally');
 // Change in desired goal >.35m should reset the inactive timer.

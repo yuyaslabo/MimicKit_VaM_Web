@@ -13,7 +13,7 @@ export class FurnitureController{
   this.manualTarget=null;this.manualFacing=null;
   this.near=.90;this.basicGate=.30;this.switchDistance=.45;this.approachDistance=.10;
   this.turnAngleDeg=40;this.targetClearance=.08;this.headDistance=.45;
-  this.minElev=60;this.maxElev=85;this.exitDistance=.60;this.exitClearance=.15;this.ordinaryExitClearance=.10;this.exitHighStep=.15;
+  this.minElev=60;this.maxElev=85;this.exitDistance=.60;this.exitClearance=.15;this.ordinaryExitClearance=.10;this.ordinaryExitTargetClearance=.30;this.exitHighStep=.15;
   // Offline demo only: permit randomized initial furniture head targets from
   // 0 to 90 degrees. Null retains the normal 60/72.5/85 degree candidates.
   this.demoHeadAngleRange=null;this.demoRandom=Math.random;
@@ -54,7 +54,7 @@ export class FurnitureController{
    const from=this.id;
    this.stage='exit';
    this._exitTargetMotion=null;
-   if(this.lastRoot)this.exitPair=this.findExit(this.lastRoot,this.lastHeading,this.exitDistance);
+   if(this.lastRoot)this.exitPair=this.findOrdinaryExit(this.lastRoot,this.lastHeading,this.exitDistance);
    this._exitWindow=null;this._activeWindow=null;
    console.log(`[Furniture] ${from===id?'REAPPROACH':'TRANSFER'} atom=${from} -> ${id}; EXITING first`);
   }else {this.id=null;this.pair=null;this.stage='pending';}
@@ -70,7 +70,7 @@ export class FurnitureController{
  requestExit(root,heading){
   this._stallRetryKey=null;this._stallExit=false;this._stallExitStart=null;this._stallExitDir=null;this._activeWindow=null;
   if(this.stage==='turn'||this.stage==='approach'||this.stage==='pending'){this.reset();return true;}
-  if(this.active){this.locked=null;this.manualTarget=null;this.manualFacing=null;this.stage='exit';this._exitTargetMotion=null;this.exitPair=this.findExit(root,heading,this.exitDistance);this._exitWindow=null;return true;}
+  if(this.active){this.locked=null;this.manualTarget=null;this.manualFacing=null;this.stage='exit';this._exitTargetMotion=null;this.exitPair=this.findOrdinaryExit(root,heading,this.exitDistance);this._exitWindow=null;return true;}
   return false;
  }
  requestRefresh(root,heading,nearestRootOnly=false){
@@ -281,7 +281,13 @@ export class FurnitureController{
  // surface >= current support + exitHighStep) blocks the entire ray beyond it.
  // Search forward +/-45 degrees first; only then consider side/rear exits.
  // Root and head are co-located in XY at the chosen safe ground point.
- findExit(root,heading,minDist=this.exitDistance,extraClearance=0){
+ // Ordinary EXIT: the Root-target search radius stays at 0.60m, but the
+ // destination only needs 0.30m of clearance from this furniture footprint.
+ // Retry exits still use the original 0.60m furniture-target clearance.
+ findOrdinaryExit(root,heading,minDist=this.exitDistance){
+  return this.findExit(root,heading,minDist,0,this.ordinaryExitTargetClearance);
+ }
+ findExit(root,heading,minDist=this.exitDistance,extraClearance=0,targetClearance=this.exitDistance){
   const f=this.scene.get(this.id);if(!f||!Number.isFinite(heading))return null;
   const origin=this.scene.localXY(f,root);
   const [localSurface,onFurniture]=f.asset.lookup(origin);
@@ -294,7 +300,7 @@ export class FurnitureController{
   // Still block newly encountered higher geometry (e.g. the backrest).
   const highLimit=Math.max(supportZ,onFurniture?surfaceZ:-Infinity)+this.exitHighStep;
   const minRadius=Math.max(0,minDist);
-  const requiredClearance=this.exitDistance+extraClearance;
+  const requiredClearance=targetClearance+extraClearance;
   const step=f.asset.resolution*.5;  // Newton's 0.5-cell ray sampling.
   const makeDirections=offsets=>offsets.map(offset=>{
    const angle=heading+offset;
@@ -375,7 +381,7 @@ export class FurnitureController{
    // Do not consume the lock on the intended furniture. Its manualTarget
    // and manualFacing are deliberately retained through this exit phase.
    this.stage='exit';
-   this.exitPair=this.findExit(root,heading,this.exitDistance);
+   this.exitPair=this.findOrdinaryExit(root,heading,this.exitDistance);
    console.log(`[Furniture] EXITING incidental atom=${id}; destination=${locked}`);
   }else{
    // Reaching the selected furniture directly skips TURN/APPROACH.
@@ -568,7 +574,7 @@ export class FurnitureController{
     }else console.log(`[Furniture] atom=${old} EXIT COMPLETE (XY clearance=${completionClearance.toFixed(3)}m); return to walking/recovery`);
     return false;
    }
-   if(!this.exitPair)this.exitPair=this.findExit(root,heading);
+   if(!this.exitPair)this.exitPair=this._stallExit?this.findExit(root,heading):this.findOrdinaryExit(root,heading);
    if(!this._exitWindow)this._exitWindow={t:elapsed,start:root.slice(),minDist:this.exitDistance};
    const w=this._exitWindow;
    if(elapsed-w.t>=this.exitStallTime){
@@ -582,7 +588,7 @@ export class FurnitureController{
       // Ordinary manual/transferred exit extends the root/head target by 1.0m per stall.
       const currentDistance=this.exitPair?d2(root,this.exitPair[0]):0;
       const requestedDistance=Math.max(w.minDist,currentDistance)+this.exitExtraDistance;
-      const farther=this.findExit(root,heading,requestedDistance);
+      const farther=this.findOrdinaryExit(root,heading,requestedDistance);
       if(farther){
        this._startExitTargetTransition(farther,elapsed);
        w.minDist=requestedDistance;

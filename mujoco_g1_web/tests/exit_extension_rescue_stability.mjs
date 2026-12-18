@@ -80,7 +80,7 @@ function mockScene(boxes){
  assert(p.rescue?.active);
  const c=p.routeCache.point.slice();
  assert(Math.hypot(...c)>.45);
- p.wideWall=()=>null;p.cornerRoute=()=>null; // inject intermittent route failure
+ p.visibilityRoute=()=>{throw Error('cached valid A* route must not be re-planned')}; // cached route remains valid
  const next=p.resolve([0,0,.8],goal,null,true,null,3.1);
  assert(p.rescue?.active);
  assert(/^RESCUE/.test(p.mode),`cached rescue should win over temporary GRID: ${p.mode}`);

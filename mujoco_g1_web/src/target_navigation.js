@@ -109,8 +109,11 @@ export class SafeTargetPlanner{
   this.playerRadius=.50;this.heightBelow=.80;this.heightAbove=.70;
   this.escapeSpacing=.05;this.rescueStall=1.5;this.moveThreshold=.12;
   this.goalChange=.35;this.rescueMinGoal=.55;this.routeInterval=.35;
-  this.routeCornerExtra=.06;this.rescueLookaheadMin=.60;this.rescueAlignment=.55;
-  this.wideMinHalfspan=.85;this.wideMinLateral=.55;
+  this.routeCornerExtra=.06;
+  // Run a bounded visibility-graph A* only after the existing 1.5s stall.
+  // Preserve its full path until blocked or the desired destination moves.
+  this.rescueGraphRadius=6.0;this.rescueGraphMaxNodes=120;
+  this.rescueCornerReach=.28;this.rescueSideSwitchPenalty=.60;
   this.smoothTau=.25;this.smoothSpeed=1.0;this.rescueMinReach=.45;
   // Near furniture, avoid a zero-distance Walking waypoint. A short move
   // strictly away from the nearest collider is allowed even while the root
@@ -122,9 +125,9 @@ export class SafeTargetPlanner{
   this.safe=[0,0];this.mode='DIRECT';this.obstacleCount=0;
   this.reset();
  }
- reset(){this.rescue=null;this.routeCache=null;this.routeSide=0;this.wideHeading=null;this.lastStamp=null;this.hasSafe=false;this.prevFrozen=null;this.lastMode='';this.cachedObstacles=[];this.cacheAt=-Infinity;}
+ reset(){this.rescue=null;this.routeCache=null;this.routeSide=0;this.lastStamp=null;this.hasSafe=false;this.prevFrozen=null;this.lastMode='';this.cachedObstacles=[];this.cacheAt=-Infinity;}
  modeSet(value){this.mode=value;
-  if(value!==this.lastMode){if(['RESCUE WALL','RESCUE CORNER','CLEARANCE ESCAPE','ROOT FALLBACK'].includes(value))
+  if(value!==this.lastMode){if(['RESCUE A*','CLEARANCE ESCAPE','ROOT FALLBACK'].includes(value))
    console.info(`[SafeTarget] ${value}`);this.lastMode=value;}
  }
  // The furniture collider is the original registered compound OBB, not its
@@ -303,7 +306,7 @@ export class SafeTargetPlanner{
   }
   return null;
  }
- rescueReset(){this.rescue=null;this.routeCache=null;this.routeSide=0;this.wideHeading=null;}
+ rescueReset(){this.rescue=null;this.routeCache=null;this.routeSide=0;}
  freeCandidates(start,obs,player){
   const pts=[];
   for(const offset of this.offsets){
@@ -312,146 +315,173 @@ export class SafeTargetPlanner{
   }
   return pts;
  }
- lookahead(center,want,player,obs,initialDirection,side){
-  const dir=sub(initialDirection,center),len=norm(dir);if(len<1e-6)return null;
-  const u=mul(dir,1/len),desired=sub(want,center),minimum=Math.min(this.rescueLookaheadMin,this.radius*.95);
-  let best=null,bestScore=-Infinity;
-  for(const v of this.offsets){
-   const radial=norm(v);if(radial<minimum||radial>this.radius+1e-7)continue;
-   const progress=dot(v,u);if(progress/Math.max(radial,1e-9)<this.rescueAlignment)continue;
-   if(side&&norm(desired)>1e-6&&cross(desired,v)*side< -1e-5)continue;
-   const p=add(center,v);
-   if(!playerFree(p,player,this.playerRadius)||!allFree(p,obs,this.clearance)||
-      !segmentFree(center,p,obs,this.clearance))continue;
-   const score=progress+.35*radial-.35*(radial-progress);
-   if(score>bestScore){bestScore=score;best=p;}
-  }
-  return best;
- }
- wideWall(center,want,player,obs){
-  const d=sub(want,center),len=norm(d);if(len<1e-6)return null;
-  const forward=mul(d,1/len),left=[-forward[1],forward[0]];
-  const blockers=obs.filter(o=>!segmentFree(center,want,[o],this.clearance));
-  blockers.sort((a,b)=>dist(centroid(a.poly),center)-dist(centroid(b.poly),center));
-  if(!blockers.length)return null;
-  const projections=blockers[0].poly.map(p=>dot(sub(p,center),left));
-  const le=Math.max(...projections),re=-Math.min(...projections);
-  let heading,side;
-  if(!this.wideHeading){
-   if(Math.min(le,re)<this.wideMinHalfspan)return null;
-   side=le<=re?1:-1;heading=mul(left,side);this.wideHeading={heading,side};
-  }else {({heading,side}=this.wideHeading);
-   if((side>0?le:re)<this.wideMinHalfspan){this.wideHeading=null;return null;}}
-  let best=null,bestScore=-Infinity;
-  for(const off of this.offsets){
-   const along=dot(off,heading);if(along<this.wideMinLateral)continue;
-   const p=add(center,off);if(!playerFree(p,player,this.playerRadius)||
-      !allFree(p,obs,this.clearance)||!segmentFree(center,p,obs,this.clearance))continue;
-   const progress=dot(off,forward),score=along+.12*progress-.25*Math.abs(progress);
-   if(score>bestScore){bestScore=score;best=p;}
-  }
-  return best?{point:best,side,mode:'RESCUE WALL'}:null;
- }
- cornerRoute(center,want,player,obs){
-  const direction=sub(want,center),length=norm(direction);if(length<1e-5)return null;
-  const blockers=obs.filter(o=>!segmentFree(center,want,[o],this.clearance));
-  blockers.sort((a,b)=>dist(centroid(a.poly),center)-dist(centroid(b.poly),center));
-  const corners=[];for(const o of blockers.slice(0,2))corners.push(...offsetCorners(o.poly,this.clearance,this.routeCornerExtra));
-  const validCorners=corners.slice(0,12).filter(p=>allFree(p,obs,this.clearance));
-  if(!validCorners.length)return null;
-  const clipped=add(center,mul(direction,Math.min(1,this.radius/length)));
-  const sortedPts=this.offsets.map(v=>add(center,v)).sort((a,b)=>dist(a,want)-dist(b,want));
-  const goals=[];
-  for(const p of [clipped,...sortedPts.slice(0,120)]){
-   if(!playerFree(p,player,this.playerRadius)||!allFree(p,obs,this.clearance))continue;
-   if(goals.some(x=>dist(x,p)<this.grid*.8))continue;
-   goals.push(p);if(goals.length>=6)break;
-  }
-  if(!goals.length)return null;
-  const nodes=[center,...validCorners,...goals],goalStart=1+validCorners.length;
-  const adjacency=nodes.map(()=>[]);
-  for(let i=0;i<goalStart;i++)for(let j=i+1;j<nodes.length;j++){
-   if(segmentFree(nodes[i],nodes[j],obs,this.clearance)){
-    const d=dist(nodes[i],nodes[j]);adjacency[i].push([j,d]);adjacency[j].push([i,d]);
+ // Compute a collision-free visibility graph in the nearby XY region. A*
+ // searches the full route, not just the first one or two obstructing boxes.
+ // This runs only on a true rescue stall or when the cached route is invalid.
+ visibilityRoute(center,want,player,fullObs){
+  if(!allFree(center,fullObs,this.clearance))return null;
+  const delta=sub(want,center),distance=norm(delta);
+  if(distance<.15)return null;
+  const planningGoal=add(center,mul(delta,Math.min(1,this.rescueGraphRadius/distance)));
+  const nearby=fullObs.filter(o=>{
+   const dx=Math.max(o.low[0]-center[0],0,center[0]-o.high[0]);
+   const dy=Math.max(o.low[1]-center[1],0,center[1]-o.high[1]);
+   return Math.hypot(dx,dy)<=this.rescueGraphRadius+.5;
+  });
+  // When the requested endpoint lies inside a collider, search for a nearby
+  // valid endpoint rather than inventing an edge through solid furniture.
+  let goal=planningGoal;
+  if(!allFree(goal,fullObs,this.clearance)||!playerFree(goal,player,this.playerRadius)){
+   const radial=unit(sub(planningGoal,center));let chosen=null,best=Infinity;
+   for(let ring=.25;ring<=1.50+1e-8;ring+=.25)for(let k=0;k<24;k++){
+    const angle=k*Math.PI/12,dir=[radial[0]*Math.cos(angle)-radial[1]*Math.sin(angle),
+                                   radial[0]*Math.sin(angle)+radial[1]*Math.cos(angle)];
+    const candidate=add(planningGoal,mul(dir,ring));
+    if(!allFree(candidate,fullObs,this.clearance)||
+       !playerFree(candidate,player,this.playerRadius))continue;
+    const cost=dist(candidate,want)+.04*dist(candidate,center);
+    if(cost<best){best=cost;chosen=candidate;}
    }
+   if(!chosen)return null;
+   goal=chosen;
   }
-  const queue=[{cost:0,node:0,side:0,path:[0]}],seen=new Map(),routes=[];
-  let iterations=0;
-  while(queue.length&&iterations++<5000){
-   queue.sort((a,b)=>a.cost-b.cost);const cur=queue.shift();
-   if(cur.cost>(seen.get(`${cur.node}:${cur.side}`)??Infinity)+1e-8)continue;
-   if(cur.node>=goalStart){routes.push({...cur,score:cur.cost+2.5*dist(nodes[cur.node],want)});continue;}
-   for(const [next,d] of adjacency[cur.node]){
-    if(cur.node!==0&&next===0||cur.path.includes(next))continue;
-    const s=cur.node===0?Math.sign(cross(direction,sub(nodes[next],center))):cur.side;
-    const cost=cur.cost+d,key=`${next}:${s}`;
-    if(cost>=(seen.get(key)??Infinity))continue;
-    seen.set(key,cost);queue.push({cost,node:next,side:s,path:[...cur.path,next]});
-   }
+  const nodes=[center,goal];
+  const corners=[];
+  for(const o of nearby)for(const corner of offsetCorners(o.poly,this.clearance,this.routeCornerExtra)){
+   if(dist(corner,center)>this.rescueGraphRadius+this.routeCornerExtra+.5||
+      !allFree(corner,fullObs,this.clearance)||
+      !playerFree(corner,player,this.playerRadius))continue;
+   if(corners.some(c=>dist(c,corner)<.035))continue;
+   corners.push(corner);
   }
-  routes.sort((a,b)=>((this.routeSide!==0&&a.side!==this.routeSide)?1:0)-
-    ((this.routeSide!==0&&b.side!==this.routeSide)?1:0)||a.score-b.score);
-  for(const route of routes){
-   let chosen=null;
-   for(const idx of route.path.slice(1)){
-    const d=sub(nodes[idx],center),length=norm(d);if(length<1e-8)continue;
-    const p=add(center,mul(d,Math.min(1,this.radius/length)));
-    if(!segmentFree(center,p,obs,this.clearance))break;
-    if(!playerFree(p,player,this.playerRadius))continue;
-    chosen=p;
-    if(length<this.radius){const extended=add(center,mul(d,this.radius/length));
-     if(playerFree(extended,player,this.playerRadius)&&segmentFree(center,extended,obs,this.clearance)){
-      chosen=extended;break;}}
-    if(length>=this.radius)break;
+  // The nearest, most promising corners are retained under dense furniture
+  // layouts; a fixed node limit bounds CPU cost and memory use on Quest.
+  corners.sort((a,b)=>(dist(a,center)+dist(a,goal))-(dist(b,center)+dist(b,goal)));
+  nodes.push(...corners.slice(0,this.rescueGraphMaxNodes-2));
+  const length=nodes.length,edgeMemo=new Map();
+  const edge=(i,j)=>{
+   const key=Math.min(i,j)*length+Math.max(i,j);
+   if(edgeMemo.has(key))return edgeMemo.get(key);
+   const a=nodes[i],b=nodes[j];
+   let ok=segmentFree(a,b,nearby,this.clearance);
+   if(ok&&player&&dist(center,player)>=this.playerRadius-1e-6&&
+      segmentPointDistance2(a,b,player)<this.playerRadius*this.playerRadius-1e-8)ok=false;
+   edgeMemo.set(key,ok);return ok;
+  };
+  const g=new Float64Array(length).fill(Infinity),parents=new Int16Array(length).fill(-1),
+        closed=new Uint8Array(length),open=[0];g[0]=0;
+  // A* with Euclidean admissible heuristic. Bias against flipping the side of
+  // the previous route when a new search is genuinely required.
+  for(let visits=0;open.length&&visits<length;visits++){
+   let bestAt=0,bestCost=Infinity;
+   for(let k=0;k<open.length;k++){
+    const idx=open[k],score=g[idx]+dist(nodes[idx],goal);
+    if(score<bestCost){bestCost=score;bestAt=k;}
    }
-   if(chosen){
-    const advanced=this.lookahead(center,want,player,obs,nodes[route.path[1]],route.side);
-    return {point:advanced??chosen,side:route.side,mode:'RESCUE CORNER'};
+   const i=open.splice(bestAt,1)[0];if(closed[i])continue;
+   if(i===1){
+    const path=[];for(let at=1;at>=0;at=parents[at]){path.push(nodes[at]);if(at===0)break;}
+    path.reverse();
+    if(path.length<2||dist(path[0],center)>1e-6)return null;
+    const direction=sub(want,center),first=path[1],side=Math.sign(cross(direction,sub(first,center)));
+    return {path:path.map(p=>p.slice()),side,cost:g[i],want:want.slice(),index:1};
+   }
+   closed[i]=1;
+   for(let j=1;j<length;j++){
+    if(i===j||closed[j]||!edge(i,j))continue;
+    const side=i===0?Math.sign(cross(delta,sub(nodes[j],center))):0;
+    const switchCost=i===0&&this.routeSide&&side&&side!==this.routeSide?
+      this.rescueSideSwitchPenalty:0;
+    const score=g[i]+dist(nodes[i],nodes[j])+switchCost;
+    if(score>=g[j]-1e-8)continue;
+    g[j]=score;parents[j]=i;
+    if(!open.includes(j))open.push(j);
    }
   }
   return null;
  }
+ // Move toward the farthest VISIBLE node of the retained A* route. Clip the
+ // immediate command to the existing 1.20m policy lookahead, and skip corners
+ // as soon as they become unnecessary. A route is never followed through a
+ // newly moved collider or the HMD player clearance.
+ rescueWaypoint(route,center,player,fullObs){
+  if(!route?.path?.length||route.path.length<2)return null;
+  let index=Math.max(1,Math.min(route.path.length-1,route.index??1));
+  while(index<route.path.length-1&&
+        dist(center,route.path[index])<=this.rescueCornerReach)index++;
+  for(let j=route.path.length-1;j>=index;j--){
+   const target=route.path[j],length=dist(center,target);
+   if(length<.07||!segmentFree(center,target,fullObs,this.clearance))continue;
+   const p=add(center,mul(sub(target,center),Math.min(1,this.radius/length)));
+   if(!playerFree(p,player,this.playerRadius)||
+      !allFree(p,fullObs,this.clearance)||
+      !segmentFree(center,p,fullObs,this.clearance))continue;
+   route.index=j;
+   return p;
+  }
+  return null;
+ }
+ // Validate not just the next 1.20m command but every remaining graph
+ // segment, so moving a distant piece of furniture invalidates the route
+ // before the agent enters a dead-end detour.
+ rescuePathValid(route,player,fullObs){
+  if(!route?.path?.length)return false;
+  const path=route.path,index=Math.max(1,Math.min(path.length-1,route.index??1));
+  for(let i=index;i<path.length;i++){
+   if(!allFree(path[i],fullObs,this.clearance)||
+      !playerFree(path[i],player,this.playerRadius))return false;
+   if(i>index&&!segmentFree(path[i-1],path[i],fullObs,this.clearance))return false;
+  }
+  return true;
+ }
  rescueTry(center,want,player,obs,now,fullPathObs=obs){
-  // An active rescue must not be cancelled simply because the local 2m
-  // lookahead is clear.  Test visibility to the FULL desired target and
-  // preserve the route while a more distant collider still blocks it.
+  // Do not start rescue when the final target is fully visible. Conversely,
+  // local 2m line-of-sight alone must not cancel a multi-furniture route.
   if(dist(want,center)<this.rescueMinGoal||
       (segmentFree(center,want,fullPathObs,this.clearance)&&
        allFree(want,fullPathObs,this.clearance))){this.rescueReset();return null;}
-  // With no nearby obstacle a previously active rescue may keep tracking
-  // its waypoint, but no new stalled rescue is initiated in empty space.
   if(!obs.length&&!this.rescue?.active){this.rescueReset();return null;}
   if(!this.rescue){this.rescue={at:now,root:center.slice(),want:want.slice(),active:false};return null;}
   const r=this.rescue;
-  if(!r.active&&dist(r.want,want)>=this.goalChange||!r.active&&dist(r.root,center)>=this.moveThreshold){
+  if(!r.active&&(dist(r.want,want)>=this.goalChange||dist(r.root,center)>=this.moveThreshold)){
    this.rescue={at:now,root:center.slice(),want:want.slice(),active:false};return null;
   }
   if(!r.active&&now-r.at<this.rescueStall)return null;
   r.active=true;
-  const cached=this.routeCache;
-  const cachedValid=!!(cached?.point&&dist(cached.point,center)>.30&&
-      dist(cached.point,center)<=this.radius+1e-6&&
-      playerFree(cached.point,player,this.playerRadius)&&
-      allFree(cached.point,fullPathObs,this.clearance)&&
-      segmentFree(center,cached.point,obs,this.clearance));
-  if(cached){
-   if(!cached.point&&now-cached.at<this.routeInterval)return null;
-   if(cachedValid&&now-cached.at<this.routeInterval&&
-      dist(cached.root,center)<.15&&dist(cached.want,want)<.18)
-    return {point:cached.point,mode:cached.mode};
+  const cache=this.routeCache;
+  const changed=!!cache?.want&&dist(cache.want,want)>=this.goalChange;
+  const waypoint=cache?.path&&!changed&&this.rescuePathValid(cache,player,fullPathObs)?
+    this.rescueWaypoint(cache,center,player,fullPathObs):null;
+  if(waypoint){
+   // Keep a single side and its waypoints while the original route is safe;
+   // this avoids left/right oscillation on each 30Hz control tick.
+   cache.point=waypoint;
+   return {point:waypoint,mode:'RESCUE A*'};
   }
-  const selection=obs.length?(this.wideWall(center,want,player,obs)??
-      this.cornerRoute(center,want,player,obs)):null;
-  if(!selection){
-   // Replanning occasionally fails at the edge of a wall/corner.  Do not
-   // replace a still-reachable rescue waypoint with a near-foot GRID target.
-   if(cachedValid)return {point:cached.point,mode:cached.mode};
-   this.routeCache={at:now,root:center.slice(),want:want.slice(),point:null};
-   return null;
+  const cachedValid=!changed&&!!(cache?.point&&
+    dist(cache.point,center)>.30&&dist(cache.point,center)<=this.radius+1e-6&&
+    playerFree(cache.point,player,this.playerRadius)&&
+    allFree(cache.point,fullPathObs,this.clearance)&&
+    segmentFree(center,cache.point,fullPathObs,this.clearance));
+  // Avoid repeated graph builds if no viable route exists. A genuinely
+  // blocked cached waypoint invalidates immediately, regardless of interval.
+  if(cache&&!cache.path&&now-cache.at<this.routeInterval){
+   return cachedValid?{point:cache.point,mode:'RESCUE A*'}:null;
   }
-  if(selection.side)this.routeSide=selection.side;
-  this.routeCache={at:now,root:center.slice(),want:want.slice(),point:selection.point,mode:selection.mode};
-  return selection;
+  const selection=this.visibilityRoute(center,want,player,fullPathObs);
+  if(selection){
+   const next=this.rescueWaypoint(selection,center,player,fullPathObs);
+   if(next){
+    if(selection.side)this.routeSide=selection.side;
+    this.routeCache={...selection,at:now,root:center.slice(),point:next};
+    return {point:next,mode:'RESCUE A*'};
+   }
+  }
+  // Keep a still-reachable waypoint if a transient replan fails rather than
+  // snapping the command back to the root or the nearest GRID point.
+  if(cachedValid)return {point:cache.point,mode:'RESCUE A*'};
+  this.routeCache={at:now,root:center.slice(),want:want.slice(),point:null,path:null};
+  return null;
  }
  smooth(prev,raw,center,player,obs,avoidance,limit,now){
   if(!this.hasSafe||this.lastStamp===null){this.lastStamp=now;this.hasSafe=true;return raw;}
@@ -540,8 +570,7 @@ export class SafeTargetPlanner{
    }
    // Newton rescue runs even if the clipped local target is free, provided
    // the FULL desired goal remains blocked and the robot has stalled.
-   const rescue=this.rescueTry(center,goal,physicalPlayer,relevant,now,
-       this.rescue?.active?heightRelevant:relevant);
+   const rescue=this.rescueTry(center,goal,physicalPlayer,relevant,now,heightRelevant);
    if(rescue){raw=rescue.point;mode=rescue.mode;}
    else if(!this.rescue?.active&&
        segmentFree(center,direct,directRelevant,this.clearance)){
