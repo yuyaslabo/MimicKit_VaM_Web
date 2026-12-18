@@ -17,7 +17,7 @@ import {furnitureContactGate} from './furniture_contact_gate.js';
 
 let mujoco, model, data, humanoidData = {}, policyMetadata={}, onnxSessions={};
 // Baseline OU action noise. This remains adjustable in the existing GUI.
-const policyRouter=new PolicyRouter({action_noise_std:.01});
+const policyRouter=new PolicyRouter({action_noise_std:.004});
 // Recovery and Furniture EXIT only: after a stall, gradually increase OU
 // action noise from the GUI baseline (.01 by default) to at most .08.
 // Noise returns to baseline when the root moves/rotates, or the mode ends.
