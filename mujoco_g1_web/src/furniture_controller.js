@@ -13,7 +13,7 @@ export class FurnitureController{
   this.manualTarget=null;this.manualFacing=null;
   this.near=.90;this.basicGate=.30;this.switchDistance=.45;this.approachDistance=.10;
   this.turnAngleDeg=40;this.targetClearance=.08;this.headDistance=.45;
-  this.minElev=60;this.maxElev=85;this.exitDistance=.60;this.exitClearance=.15;this.exitHighStep=.15;
+  this.minElev=60;this.maxElev=85;this.exitDistance=.60;this.exitClearance=.15;this.ordinaryExitClearance=.10;this.exitHighStep=.15;
   // Offline demo only: permit randomized initial furniture head targets from
   // 0 to 90 degrees. Null retains the normal 60/72.5/85 degree candidates.
   this.demoHeadAngleRange=null;this.demoRandom=Math.random;
@@ -527,8 +527,10 @@ export class FurnitureController{
    // compound shape and clear of its XY obstacle footprint. Do not require
    // reaching a particular exit waypoint: stall fallback moves that waypoint
    // farther away, previously keeping Furniture active even after escape.
+   // Only ordinary EXIT completes at 0.10m; automatic stall retry stays at 0.15m.
+   const completionClearance=this._stallExit?this.exitClearance:this.ordinaryExitClearance;
    const outside=[...this.scene.active.keys()].every(id=>
-      this.scene.outsideClearance(id,root,this.exitClearance));
+      this.scene.outsideClearance(id,root,completionClearance));
    // Stall retry often starts OUTSIDE the occupied footprint, potentially
    // already clear by 0.15 m. Avoid immediate success, but do not chase the
    // generic 0.60 m exit waypoint (or its 1.0 m stall extension). Make a
@@ -555,7 +557,7 @@ export class FurnitureController{
       this._stallRetryKey=transfer.id; // bypass 0.90m proximity on one retry
       console.log(`[Furniture] STALL RETRY atom=${old}; EXIT COMPLETE -> immediate REAPPROACH`);
      }else console.log(`[Furniture] atom=${old} EXIT COMPLETE -> ENTRY LOCK atom=${transfer.id}`);
-    }else console.log(`[Furniture] atom=${old} EXIT COMPLETE (XY clearance=${this.exitClearance.toFixed(3)}m); return to walking/recovery`);
+    }else console.log(`[Furniture] atom=${old} EXIT COMPLETE (XY clearance=${completionClearance.toFixed(3)}m); return to walking/recovery`);
     return false;
    }
    if(!this.exitPair)this.exitPair=this.findExit(root,heading);
