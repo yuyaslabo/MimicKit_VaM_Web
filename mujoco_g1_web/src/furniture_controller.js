@@ -11,7 +11,7 @@ export class FurnitureController{
   this.scene=scene;this.stage='idle';this.id=null;this.locked=null;this.pair=null;this.exitPair=null;
   this.enterOrigin=null;this.cooldown=new Map();this.walkingOverride=null;
   this.manualTarget=null;this.manualFacing=null;
-  this.near=.90;this.basicGate=.30;this.switchDistance=.50;this.approachDistance=.20;
+  this.near=.90;this.basicGate=.30;this.switchDistance=.50;this.approachDistance=.10;
   this.turnAngleDeg=30;this.targetClearance=.08;this.headDistance=.45;
   this.rearRootRadius=.60; // XY radius from nearest eligible Root, only without inset
   this.rearRootHalfAngleDeg=25; // either side of the rear heading, independent of TURN
@@ -126,7 +126,7 @@ export class FurnitureController{
   };
   // Match the Newton HMD target placement priority: first the nominal
   // 0.50m ray, then closer points along that ray, then angular alternatives.
-  for(let r=.75;r>=.10-1e-9;r-=.025){
+  for(let r=.70;r>=.10-1e-9;r-=.025){
    const xy=[hit.world[0]+r*outward[0],hit.world[1]+r*outward[1]];
    if(free(xy))return {target:xy,facing:outward};
   }
