@@ -4,6 +4,9 @@
 // whenever the Bridge WebSocket is connected.
 import {quatRotate} from './web_runtime.js';
 
+// Keep the shared XML registry intact for live Bridge sessions.
+const demoAllowsFurniture=id=>String(id)!=='8303019';
+
 const length2=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 const unit2=v=>{const n=Math.hypot(v[0],v[1]);return n>1e-8?[v[0]/n,v[1]/n]:[1,0];};
 
@@ -35,7 +38,7 @@ export class OfflineFurnitureDemo {
   return items;
  }
  _layout(root){
-  const eligible=[...this.scene.assets.values()];
+  const eligible=[...this.scene.assets.values()].filter(asset=>demoAllowsFurniture(asset.id));
   const randomized=this._shuffle(eligible.slice());
   const slots=[];
   // Stable 3 m lattice with randomized cell assignment. Prefer nearby rings
@@ -102,7 +105,7 @@ export class OfflineFurnitureDemo {
   return null;
  }
  _next(root,now){
-  const available=[...this.scene.active.keys()].filter(id=>this.scene.get(id)?.asset.roots.length>0);
+  const available=[...this.scene.active.keys()].filter(id=>demoAllowsFurniture(id)&&this.scene.get(id)?.asset.roots.length>0);
   if(!available.length){this.phase=this.placed?'No climbable furniture':'No furniture XML';this.selected=null;this.atom='none';this._retryAfter=now+2000;return;}
   const alternatives=available.filter(id=>id!==this._lastSelected);
   const options=alternatives.length?alternatives:available;
