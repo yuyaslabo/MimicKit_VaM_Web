@@ -12,7 +12,7 @@ export class FurnitureController{
   this.enterOrigin=null;this.cooldown=new Map();this.walkingOverride=null;
   this.manualTarget=null;this.manualFacing=null;
   this.near=.90;this.basicGate=.30;this.switchDistance=.50;this.approachDistance=.20;
-  this.turnAngleDeg=20;this.targetClearance=.08;this.headDistance=.45;
+  this.turnAngleDeg=30;this.targetClearance=.08;this.headDistance=.45;
   this.rearRootRadius=.60; // XY radius from nearest eligible Root, only without inset
   this.rearRootHalfAngleDeg=25; // either side of the rear heading, independent of TURN
   this.minElev=60;this.maxElev=85;this.exitDistance=.60;this.exitClearance=.10;this.ordinaryExitClearance=.10;this.ordinaryExitTargetClearance=.30;this.exitHighStep=.15;
