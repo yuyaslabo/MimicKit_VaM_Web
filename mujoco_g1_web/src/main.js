@@ -863,7 +863,11 @@ function handleVRPacket(vals){
       console.log('[VR] left double: furniture exit/cancel');
      }else {vrState.targetFrozen=!vrState.targetFrozen;console.log('[VR] left double target frozen:',vrState.targetFrozen);}
     }else {
-     if(furnitureController?.active){furnitureController.requestRefresh(getState().rootPos,calcHeading(getState().rootRot));}
+     if(furnitureController?.active){
+      // Furniture ACTIVE: right-hand XY chooses the nearest valid Root target.
+      // Preserve the existing right-double Head max-elevation refresh.
+      furnitureController.requestRefresh(hand,calcHeading(getState().rootRot),true);
+     }
      else if(forward[2]<=-.65){vrState.forwardPoint=null;console.log('[VR] right double: HMD facing reset');}
      else {const u=Math.hypot(forward[0],forward[1]);if(u>.10&&vrState.player)vrState.forwardPoint=[vrState.player[0]+5*forward[0]/u,vrState.player[1]+5*forward[1]/u];}
     }

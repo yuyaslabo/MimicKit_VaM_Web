@@ -73,9 +73,12 @@ export class FurnitureController{
   if(this.active){this.locked=null;this.manualTarget=null;this.manualFacing=null;this.stage='exit';this._exitTargetMotion=null;this.exitPair=this.findExit(root,heading,this.exitDistance);this._exitWindow=null;return true;}
   return false;
  }
- requestRefresh(root,heading){
+ requestRefresh(root,heading,nearestRootOnly=false){
   if(this.stage!=='active')return this.stage==='exit';
-  const pair=this.selectPair(this.id,root,heading,true);
+  // Right-hand double trigger supplies the hand's world XY. Ignore its Z,
+  // and lock Root to the closest candidate from the existing inset-safe pool.
+  if(nearestRootOnly&&(!Number.isFinite(root?.[0])||!Number.isFinite(root?.[1])))return false;
+  const pair=this.selectPair(this.id,root,heading,true,nearestRootOnly);
   if(pair){this.pair=pair;this._activeWindow=null;return true;}
   return false;
  }
@@ -186,10 +189,15 @@ export class FurnitureController{
   return true;
  }
  // Root/head pair stored in furniture-local coordinates to follow the furniture pose.
- selectPair(id,root,heading,exactMax=false){
+ selectPair(id,root,heading,exactMax=false,nearestRootOnly=false){
   const f=this.scene.get(id);if(!f)return null;
   const local=this.scene.localXY(f,root),pool=f.asset.roots;
   if(!pool.length)return null;
+  // On right-hand double trigger the closest Root is authoritative: Head
+  // ray clearance/yaw must not move Root to a different furniture candidate.
+  const candidates=nearestRootOnly
+    ? [pool.reduce((a,b)=>d2(b,local)<d2(a,local)?b:a)]
+    : pool;
   // Prefer nearest valid root with a head vector directed toward the agent's rear.
   let best=null,bestCost=Infinity;
   const rearWorld=[-Math.cos(heading),-Math.sin(heading),0];
@@ -212,7 +220,7 @@ export class FurnitureController{
    angles.push(max,(min+max)/2,min);
   }else angles=[this.maxElev,(this.minElev+this.maxElev)/2,this.minElev];
   const yawOffset=[0,12,-12,25,-25,40,-40,60,-60].map(d=>d*Math.PI/180);
-  for(const r of pool){
+  for(const r of candidates){
    const cost=d2(r,local);if(cost>bestCost+0.15)continue;
    for(const elDeg of angles)for(const yaw of yawOffset){
     const el=elDeg*Math.PI/180,az=base+yaw;
