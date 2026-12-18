@@ -11,7 +11,7 @@ const ctrl=new FurnitureController(scene);
 const root=[0,0,.72],heading=0;
 ctrl.id=id;ctrl.stage='active';ctrl.pair=[[0,0,.72],[0,0,1.15]];
 assert.equal(ctrl.exitDistance,.60,'Root-to-target minimum search radius must stay 0.60m');
-assert.equal(ctrl.exitClearance,.15,'stall-retry completion clearance must stay 0.15m');
+assert.equal(ctrl.exitClearance,.10,'the user-adjusted stall-retry completion clearance stays 0.10m');
 assert.equal(ctrl.ordinaryExitClearance,.10,'ordinary completion clearance must stay 0.10m');
 assert.equal(ctrl.ordinaryExitTargetClearance,.30,'ordinary goal footprint clearance is 0.30m');
 
@@ -39,10 +39,10 @@ assert(!scene.outsideClearance(id,nearEdge,.15));
 assert.equal(ctrl.update(nearEdge,heading,1000),false,'ordinary exit completes at 0.10m');
 assert.equal(ctrl.stage,'idle');
 
-// Stall-retry exit still requires >=0.15m clearance AND 0.20m outward progress.
-ctrl.id=id;ctrl.stage='exit';ctrl._stallExit=true;ctrl._stallExitStart=[.55,0,.72];
+// Stall-retry exit still requires its configured 0.10m clearance AND 0.20m outward progress.
+ctrl.id=id;ctrl.stage='exit';ctrl._stallExit=true;ctrl._stallExitStart=[.56,0,.72];
 ctrl._stallExitDir=[1,0];ctrl.exitPair=retry;
-assert.equal(ctrl.update(nearEdge,heading,2000),true,'retry exit remains active inside 0.15m clearance');
+assert.equal(ctrl.update(nearEdge,heading,2000),true,'retry exit still needs 0.20m outward progress even when the clearance is met');
 assert.equal(ctrl.stage,'exit');
 
 console.log('PASS ordinary EXIT goal clearance 0.30m; retries and exit completion threshold unchanged');

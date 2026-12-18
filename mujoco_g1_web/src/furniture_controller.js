@@ -13,6 +13,8 @@ export class FurnitureController{
   this.manualTarget=null;this.manualFacing=null;
   this.near=1.00;this.basicGate=.30;this.switchDistance=.60;this.approachDistance=.20;
   this.turnAngleDeg=25;this.targetClearance=.08;this.headDistance=.45;
+  this.rearRootRadius=.60; // XY radius from nearest eligible Root, only without inset
+  this.rearRootHalfAngleDeg=25; // either side of the rear heading, independent of TURN
   this.minElev=60;this.maxElev=85;this.exitDistance=.60;this.exitClearance=.10;this.ordinaryExitClearance=.10;this.ordinaryExitTargetClearance=.30;this.exitHighStep=.15;
   // Offline demo only: permit randomized initial furniture head targets from
   // 0 to 90 degrees. Null retains the normal 60/72.5/85 degree candidates.
@@ -193,15 +195,43 @@ export class FurnitureController{
   const f=this.scene.get(id);if(!f)return null;
   const local=this.scene.localXY(f,root),pool=f.asset.roots;
   if(!pool.length)return null;
-  // On right-hand double trigger the closest Root is authoritative: Head
-  // ray clearance/yaw must not move Root to a different furniture candidate.
-  const candidates=nearestRootOnly
-    ? [pool.reduce((a,b)=>d2(b,local)<d2(a,local)?b:a)]
-    : pool;
-  // Prefer nearest valid root with a head vector directed toward the agent's rear.
-  let best=null,bestCost=Infinity;
   const rearWorld=[-Math.cos(heading),-Math.sin(heading),0];
   const localRear=quatRotate(quatConj(f.q),rearWorld),base=Math.atan2(localRear[1],localRear[0]);
+  const nearestRoot=()=>pool.reduce((a,b)=>d2(b,local)<d2(a,local)?b:a);
+  // Start at the entry side so the agent's approach gap does not consume
+  // seating depth. Check every sampled point in the local rear sector.
+  const deepestRear=(entry)=>{
+   const radiusSq=this.rearRootRadius**2;
+   const maxSlope=Math.tan(this.rearRootHalfAngleDeg*Math.PI/180);
+   const sector=[];
+   let maxDepth=0;
+   for(const r of pool){
+    const dx=r[0]-entry[0],dy=r[1]-entry[1];
+    if(dx*dx+dy*dy>radiusSq+1e-9)continue;
+    const depth=dx*localRear[0]+dy*localRear[1];
+    const side=Math.abs(dx*localRear[1]-dy*localRear[0]);
+    if(depth<=0 || side>depth*maxSlope+1e-9)continue;
+    maxDepth=Math.max(maxDepth,depth);
+    sector.push({r,depth,slope:side/depth});
+   }
+   // Treat sub-grid depth differences as ties so a small heading error
+   // does not send the target sideways along an otherwise flat edge.
+   const minDepth=maxDepth-f.asset.surfaceSpacing/2;
+   let best=null;
+   for(const candidate of sector){
+    if(candidate.depth<minDepth-1e-9)continue;
+    if(!best || candidate.slope<best.slope-1e-9 ||
+       (Math.abs(candidate.slope-best.slope)<=1e-9 && candidate.depth>best.depth)){
+     best=candidate;
+    }
+   }
+   return best?.r??entry;
+  };
+  const fixedRoot=nearestRootOnly || f.asset.rootInsetUsed===0;
+  const candidates=nearestRootOnly ? [nearestRoot()]
+    : f.asset.rootInsetUsed===0 ? [deepestRear(nearestRoot())] : pool;
+  // Head-ray clearance must not move an explicitly selected Root.
+  let best=null,bestCost=Infinity;
   // The offline showcase explores the full 0..90-degree elevation range
   // when FIRST choosing the furniture head target. A blocked ray is skipped
   // by the existing geometry clearance test below. Explicit max-elevation
@@ -237,7 +267,7 @@ export class FurnitureController{
    }
   }
   if(!best){
-   const r=pool.reduce((a,b)=>d2(b,local)<d2(a,local)?b:a);
+   const r=fixedRoot?candidates[0]:nearestRoot();
    const end=[r[0],r[1],r[2]+this.headDistance];
    best=[r.slice(),end];
   }

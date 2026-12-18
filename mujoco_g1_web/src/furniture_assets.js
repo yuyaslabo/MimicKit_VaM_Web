@@ -63,92 +63,21 @@ export class FurnitureAsset{
  }
  buildRootPool(minHeight=0.10,maxHeight=0.90,inset=0.30,clearance=0.14){
   const eligible=this.surface.filter(v=>v[2]>=minHeight-1e-6&&v[2]<=maxHeight+1e-6);
-  // Keep the ordinary 0.30m inset. Only when no candidate survives,
-  // retry once with 0.15m; never silently restore the full edge pool.
-  const withInset=margin=>eligible.filter(v=>{
-   for(const [dx,dy] of [[margin,0],[-margin,0],[0,margin],[0,-margin]]){
+  // Preserve the original 0.30m inset when at least one candidate is valid.
+  // Without any inset point, retain all eligible surface cells so the
+  // controller can select the deepest point behind the current agent.
+  // Do not retry 0.15m inset or preselect central surfaces.
+  const insetRoots=eligible.filter(v=>{
+   for(const [dx,dy] of [[inset,0],[-inset,0],[0,inset],[0,-inset]]){
     const [z,occ]=this.lookup([v[0]+dx,v[1]+dy]);
     if(!occ||z<minHeight-1e-6||z>maxHeight+1e-6)return false;
    }
    return true;
   });
-  let roots=withInset(inset);
-  this.rootInsetUsed=inset;
-  if(!roots.length){roots=withInset(0.15);this.rootInsetUsed=0.15;}
-  if(!roots.length){
-   // A thin armrest or backrest may be narrower than 0.30m, leaving no
-   // four-way inset point at all. Keep center-near candidates ON EACH
-   // contiguous eligible-height surface (not just the furniture's centroid).
-   roots=this._centralSurfaceRoots(eligible,minHeight,maxHeight);
-   this.rootInsetUsed=0;
-  }
+  this.rootInsetUsed=insetRoots.length?inset:0;
+  const roots=insetRoots.length?insetRoots:eligible;
   this.roots=roots.map(([x,y,z])=>[x,y,z+clearance]);
   return this.roots.length;
- }
- _centralSurfaceRoots(eligible,minHeight,maxHeight){
-  if(!eligible.length)return [];
-  const {nx,ny,heights,occupied,resolution:res}=this,count=nx*ny;
-  const valid=i=>occupied[i]!==0&&heights[i]>=minHeight-1e-6&&heights[i]<=maxHeight+1e-6;
-  const labels=new Int32Array(count);labels.fill(-1);
-  const groups=[];
-  // Height-aware connected components keep separate raised armrests,
-  // backrests and seats eligible, even when the entire furniture is large.
-  // 0.03m tolerates sampling on gently sloped surfaces without merging
-  // substantially different-height tops at a shared XY boundary.
-  const heightTol=0.03;
-  for(const v of eligible){
-   const index=v[4]*nx+v[3];
-   if(labels[index]>=0)continue;
-   const groupId=groups.length,queue=[index],group={sumX:0,sumY:0,count:0,candidates:[]};
-   labels[index]=groupId;
-   for(let k=0;k<queue.length;k++){
-    const i=queue[k],x=i%nx,y=Math.floor(i/nx),h=heights[i];
-    group.sumX+=x;group.sumY+=y;group.count++;
-    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
-     const xx=x+dx,yy=y+dy;
-     if(xx<0||xx>=nx||yy<0||yy>=ny)continue;
-     const j=yy*nx+xx;
-     if(labels[j]!==-1||!valid(j)||Math.abs(heights[j]-h)>heightTol)continue;
-     labels[j]=groupId;queue.push(j);
-    }
-   }
-   groups.push(group);
-  }
-  for(const v of eligible){
-   const id=labels[v[4]*nx+v[3]];
-   if(id>=0)groups[id].candidates.push(v);
-  }
-  const result=[];
-  const maxSteps=Math.max(1,Math.ceil(0.15/res));
-  for(const group of groups){
-   if(!group.candidates.length)continue;
-   const cx=group.sumX/group.count,cy=group.sumY/group.count;
-   const scored=group.candidates.map(v=>{
-    // Distance to the edge of THIS surface in four directions. A point
-    // on a neighboring lower/higher plane is not counted as interior.
-    const x=v[3],y=v[4],h=v[2];let margin=maxSteps;
-    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
-     let steps=0;
-     for(let n=1;n<=maxSteps;n++){
-      const xx=x+dx*n,yy=y+dy*n;
-      if(xx<0||xx>=nx||yy<0||yy>=ny)break;
-      const j=yy*nx+xx;
-      if(!valid(j)||Math.abs(heights[j]-h)>heightTol)break;
-      steps=n;
-     }
-     margin=Math.min(margin,steps);
-    }
-    return {v,margin,centerDistance:Math.hypot(x-cx,y-cy)};
-   });
-   const bestMargin=Math.max(...scored.map(p=>p.margin));
-   // Prefer the medial/central strip of each surface, then its midpoint
-   // along the long axis. Retain nearby alternatives for head-ray choice.
-   const center=scored.filter(p=>p.margin>=bestMargin-1)
-    .sort((a,b)=>a.centerDistance-b.centerDistance)
-    .slice(0,12);
-   result.push(...center.map(p=>p.v));
-  }
-  return result;
  }
  lookup([x,y]){
   const ix=Math.floor((x-this.origin[0])/this.resolution+0.5),iy=Math.floor((y-this.origin[1])/this.resolution+0.5);
@@ -216,7 +145,7 @@ export async function loadFurnitureAssets(baseURL){
   }
   const asset=new FurnitureAsset(id,geoms,0.025,referenceBottom);
   assets.set(id,asset);
-  console.log(`[Furniture] registered atom=${id}, geoms=${geoms.length}, roots=${asset.roots.length}, root_inset=${asset.roots.length?(asset.rootInsetUsed===0?"center":asset.rootInsetUsed.toFixed(2)+"m"):"none"}`);
+  console.log(`[Furniture] registered atom=${id}, geoms=${geoms.length}, roots=${asset.roots.length}, root_inset=${asset.roots.length?(asset.rootInsetUsed===0?"rear-most":asset.rootInsetUsed.toFixed(2)+"m"):"none"}`);
  }
  return assets;
 }

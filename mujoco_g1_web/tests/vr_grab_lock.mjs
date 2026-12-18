@@ -52,7 +52,7 @@ assert.equal(control.stage,'pending');
 assert.equal(control.walkingOverride,null,'Newton uses frozen white basic target before the 0.30m entry gate');
 assert(control.status().includes('ENTRY LOCK'));
 // Once near furniture, turn/approach becomes eligible, without an HMD move.
-control.update([-.72,0,.8],0,1050,[-3,0,.8],true,control.manualTarget);
+control.update([-1.1,0,.8],0,1050,[-3,0,.8],true,control.manualTarget);
 assert(['turn','approach'].includes(control.stage),`expected turn or approach, got ${control.stage}`);
 // A genuine Furniture entry consumes the one-off walking lock. Ordinary stall
 // exit must not turn into an accidental reapproach.

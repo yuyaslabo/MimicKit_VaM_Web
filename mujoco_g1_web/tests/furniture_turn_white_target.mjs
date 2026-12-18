@@ -12,7 +12,7 @@ const eq=(actual,expected)=>assert(Math.abs(actual-expected)<eps,`expected ${act
 
 // At the gate, TURN points the walking position observation toward the
 // visible WHITE target, retaining the Newton furniture-away facing command.
-const white=[-1.1,.15],root=[-1.02,.04,.8];
+const white=[-1.1,.15],root=[-1.12,.04,.8];
 fc.locked=id;fc.manualTarget=white.slice();fc.stage='pending';
 assert.equal(fc.update(root,0,1000,[-2,0,.8],true,white),false);
 assert.equal(fc.stage,'turn');
@@ -31,7 +31,7 @@ const dx=white[0]-root[0],dy=white[1]-root[1];
 eq(fc.walkingOverride.localTarget[0],dy);
 eq(fc.walkingOverride.localTarget[1],-dx);
 
-// A 40-degree turn completion still switches to the original BACKWARD
+// A completed turn still switches to the original BACKWARD
 // goal toward the nearest occupied furniture cell, not the white target.
 assert.equal(fc.update(root,Math.PI,1066,[-2,0,.8],true,white),false);
 assert.equal(fc.stage,'approach');
