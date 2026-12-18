@@ -28,10 +28,11 @@ export class FurnitureController{
   this.exitTargetTransitionSeconds=.8;this._exitTargetMotion=null;
   // Newton furniture_stall_retry_*; shorten the Web-only retry exit to avoid excessive travel.
   this.stallZMotion=.03;this.stallRootMotion=.03;
-  // A stall retry starts OUTSIDE the furniture footprint. Do not require
-  // reaching the distant generic exit waypoint: release Furniture as soon
-  // as the root makes this much outward progress while safely clear.
-  this.stallRetryEscapeStep=.20;
+  // Automatic stall retry only. All distances are in metres (XY).
+  this.stallRetryExitDistance=.80;    // Minimum distance from Root to retreat target
+  this.stallRetryTargetClearance=.80; // Target clearance from the selected furniture
+  this.stallRetryExitClearance=.20;   // Root clearance to finish, also avoids other furniture
+  this.stallRetryEscapeStep=.40;      // Required progress along the retreat direction
   this._stallRetryKey=null;this._stallExit=false;this._stallExitStart=null;this._stallExitDir=null;
   this._exitWindow=null;this._activeWindow=null;this._refreshAt=0;this.lastRoot=null;this.lastHeading=0;
   this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,
@@ -313,11 +314,15 @@ export class FurnitureController{
  // Root and head are co-located in XY at the chosen safe ground point.
  // Ordinary EXIT: the Root-target search radius stays at 0.60m, but the
  // destination only needs 0.30m of clearance from this furniture footprint.
- // Retry exits still use the original 0.60m furniture-target clearance.
  findOrdinaryExit(root,heading,minDist=this.exitDistance){
   return this.findExit(root,heading,minDist,0,this.ordinaryExitTargetClearance);
  }
- findExit(root,heading,minDist=this.exitDistance,extraClearance=0,targetClearance=this.exitDistance){
+ findStallRetryExit(root,heading){
+  return this.findExit(root,heading,this.stallRetryExitDistance,0,
+    this.stallRetryTargetClearance,this.stallRetryExitClearance);
+ }
+ findExit(root,heading,minDist=this.exitDistance,extraClearance=0,targetClearance=this.exitDistance,
+          otherClearance=this.exitClearance){
   const f=this.scene.get(this.id);if(!f||!Number.isFinite(heading))return null;
   const origin=this.scene.localXY(f,root);
   const [localSurface,onFurniture]=f.asset.lookup(origin);
@@ -346,7 +351,7 @@ export class FurnitureController{
   const safeDestination=xy=>{
    if(!this.scene.outsideClearance(this.id,xy,requiredClearance))return false;
    for(const id of this.scene.active.keys()){
-    if(id!==this.id&&!this.scene.outsideClearance(id,xy,this.exitClearance))return false;
+    if(id!==this.id&&!this.scene.outsideClearance(id,xy,otherClearance))return false;
    }
    return true;
   };
@@ -544,7 +549,7 @@ export class FurnitureController{
     }
     this._activeWindow=w;
     if(elapsed-w.t>=this.stallTime){
-     const escape=this.findExit(root,heading,this.exitDistance);
+     const escape=this.findStallRetryExit(root,heading);
      // Never switch to EXIT without a valid target: the 292D furniture
      // observation must continue to receive a meaningful root/head goal.
      this._activeWindow=null;
@@ -571,15 +576,10 @@ export class FurnitureController{
    // compound shape and clear of its XY obstacle footprint. Do not require
    // reaching a particular exit waypoint: stall fallback moves that waypoint
    // farther away, previously keeping Furniture active even after escape.
-   // Only ordinary EXIT completes at 0.10m; automatic stall retry stays at 0.15m.
-   const completionClearance=this._stallExit?this.exitClearance:this.ordinaryExitClearance;
+   const completionClearance=this._stallExit?this.stallRetryExitClearance:this.ordinaryExitClearance;
    const outside=[...this.scene.active.keys()].every(id=>
       this.scene.outsideClearance(id,root,completionClearance));
-   // Stall retry often starts OUTSIDE the occupied footprint, potentially
-   // already clear by 0.15 m. Avoid immediate success, but do not chase the
-   // generic 0.60 m exit waypoint (or its 1.0 m stall extension). Make a
-   // short, deliberate displacement along the originally chosen safe exit
-   // ray, then return to Walking/Recovery for the same-furniture reapproach.
+   // A retry can start outside the clearance zone. Require outward motion too.
    const retryProgress=(this._stallExit&&this._stallExitStart&&this._stallExitDir)?
       (root[0]-this._stallExitStart[0])*this._stallExitDir[0]+
       (root[1]-this._stallExitStart[1])*this._stallExitDir[1]:0;
@@ -604,8 +604,9 @@ export class FurnitureController{
     }else console.log(`[Furniture] atom=${old} EXIT COMPLETE (XY clearance=${completionClearance.toFixed(3)}m); return to walking/recovery`);
     return false;
    }
-   if(!this.exitPair)this.exitPair=this._stallExit?this.findExit(root,heading):this.findOrdinaryExit(root,heading);
-   if(!this._exitWindow)this._exitWindow={t:elapsed,start:root.slice(),minDist:this.exitDistance};
+   if(!this.exitPair)this.exitPair=this._stallExit?this.findStallRetryExit(root,heading):this.findOrdinaryExit(root,heading);
+   if(!this._exitWindow)this._exitWindow={t:elapsed,start:root.slice(),
+     minDist:this._stallExit?this.stallRetryExitDistance:this.exitDistance};
    const w=this._exitWindow;
    if(elapsed-w.t>=this.exitStallTime){
     if(d2(w.start,root)<.03){
