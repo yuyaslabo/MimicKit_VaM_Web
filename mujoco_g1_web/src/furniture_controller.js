@@ -11,9 +11,9 @@ export class FurnitureController{
   this.scene=scene;this.stage='idle';this.id=null;this.locked=null;this.pair=null;this.exitPair=null;
   this.enterOrigin=null;this.cooldown=new Map();this.walkingOverride=null;
   this.manualTarget=null;this.manualFacing=null;
-  this.near=.90;this.basicGate=.30;this.switchDistance=.55;this.approachDistance=.20;
-  this.turnAngleDeg=40;this.targetClearance=.08;this.headDistance=.45;
-  this.minElev=60;this.maxElev=85;this.exitDistance=.60;this.exitClearance=.15;this.ordinaryExitClearance=.10;this.ordinaryExitTargetClearance=.30;this.exitHighStep=.15;
+  this.near=1.00;this.basicGate=.30;this.switchDistance=.60;this.approachDistance=.20;
+  this.turnAngleDeg=25;this.targetClearance=.08;this.headDistance=.45;
+  this.minElev=60;this.maxElev=85;this.exitDistance=.60;this.exitClearance=.10;this.ordinaryExitClearance=.10;this.ordinaryExitTargetClearance=.30;this.exitHighStep=.15;
   // Offline demo only: permit randomized initial furniture head targets from
   // 0 to 90 degrees. Null retains the normal 60/72.5/85 degree candidates.
   this.demoHeadAngleRange=null;this.demoRandom=Math.random;
@@ -123,7 +123,7 @@ export class FurnitureController{
   };
   // Match the Newton HMD target placement priority: first the nominal
   // 0.50m ray, then closer points along that ray, then angular alternatives.
-  for(let r=.50;r>=.10-1e-9;r-=.025){
+  for(let r=.75;r>=.10-1e-9;r-=.025){
    const xy=[hit.world[0]+r*outward[0],hit.world[1]+r*outward[1]];
    if(free(xy))return {target:xy,facing:outward};
   }
