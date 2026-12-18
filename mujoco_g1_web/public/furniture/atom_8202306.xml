@@ -2,9 +2,8 @@
   <worldbody>
     <body name="vam_atom_8202306" pos="10 10 10">
       <freejoint name="root" />
-      <geom name="simplified_000" type="box" pos="-0.0124263 -0.7725025 -0.0551250" quat="1.00000000 0.00000000 0.00000000 0.00000000" size="0.2600004 0.0125000 0.3123750" mass="3333.3333334" rgba="0.6 0.7 0.3 0.5" contype="1" conaffinity="1" />
-      <geom name="simplified_001" type="box" pos="-0.0124260 0.7725002 -0.0551250" quat="1.00000000 0.00000000 0.00000000 0.00000000" size="0.2600004 0.0125000 0.3123750" mass="3333.3333334" rgba="0.6 0.7 0.3 0.5" contype="1" conaffinity="1" />
-      <geom name="simplified_002" type="box" pos="-0.0046764 0.0014982 -0.0553375" quat="1.00000000 0.00000000 0.00000000 0.00000000" size="0.2677504 0.7600012 0.3121625" mass="3333.3333334" rgba="0.6 0.7 0.3 0.5" contype="1" conaffinity="1" />
+      <geom name="simplified_000" type="box" pos="0.2555735 0.0015001 -0.0672375" quat="1.00000000 0.00000000 0.00000000 0.00000000" size="0.0075000 0.7600005 0.3002625" mass="5000.0000001" rgba="0.6 0.7 0.3 0.5" contype="1" conaffinity="1" />
+      <geom name="simplified_001" type="box" pos="-0.0124266 0.0000000 -0.0551250" quat="1.00000000 0.00000000 0.00000000 0.00000000" size="0.2600001 0.7850006 0.3123750" mass="5000.0000001" rgba="0.6 0.7 0.3 0.5" contype="1" conaffinity="1" />
       </body>
   </worldbody>
 </mujoco>
