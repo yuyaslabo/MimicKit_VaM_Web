@@ -110,9 +110,18 @@ export class SafeTargetPlanner{
   this.escapeSpacing=.05;this.rescueStall=1.5;this.moveThreshold=.12;
   this.goalChange=.35;this.rescueMinGoal=.55;this.routeInterval=.35;
   this.routeCornerExtra=.06;
+  // On visibility-graph failure, try close-to-clearance corners first,
+  // then a bounded finer grid. Both retain the exact furniture clearance.
+  this.routeCornerExtraFallback=.005;
+  this.rescueGridStep=.05;this.rescueGridRadius=2.50;
+  this.rescueGridMaxExpanded=1800;this.rescueGridRetry=1.0;
   // A reached local waypoint is sufficient to start A* if the full basic
   // goal is still occluded, even before the usual 1.5s stall timer expires.
   this.rescueSafeReach=.25; // XY distance to the last actual Walking target (m)
+  // If A* fails and the regular waypoint cannot induce movement, hold a safe
+  // retreat point, retry A*, and try another direction after a retreat stall.
+  this.rescueFallbackStep=.60;this.rescueFallbackMinStep=.20;
+  this.rescueFallbackReach=.20;this.rescueFallbackStall=1.5;
   // Preserve the full graph path until blocked or the desired destination moves.
   this.rescueGraphRadius=6.0;this.rescueGraphMaxNodes=120;
   this.rescueCornerReach=.28;this.rescueSideSwitchPenalty=.60;
@@ -130,9 +139,9 @@ export class SafeTargetPlanner{
   this.safe=[0,0];this.mode='DIRECT';this.obstacleCount=0;
   this.reset();
  }
- reset(){this.rescue=null;this.routeCache=null;this.routeSide=0;this.lastStamp=null;this.hasSafe=false;this.prevFrozen=null;this.lastMode='';this.cachedObstacles=[];this.cacheAt=-Infinity;}
+ reset(){this.rescue=null;this.routeCache=null;this.routeSide=0;this.rescueFallback=null;this.rescueGridAttempt=null;this.lastStamp=null;this.hasSafe=false;this.prevFrozen=null;this.lastMode='';this.cachedObstacles=[];this.cacheAt=-Infinity;}
  modeSet(value){this.mode=value;
-  if(value!==this.lastMode){if(['RESCUE A*','CLEARANCE ESCAPE','ROOT FALLBACK'].includes(value))
+  if(value!==this.lastMode){if(['RESCUE A*','RESCUE A* NARROW','RESCUE GRID A*','RESCUE FALLBACK','CLEARANCE ESCAPE','ROOT FALLBACK'].includes(value))
    console.info(`[SafeTarget] ${value}`);this.lastMode=value;}
  }
  // The furniture collider is the original registered compound OBB, not its
@@ -311,7 +320,116 @@ export class SafeTargetPlanner{
   }
   return null;
  }
- rescueReset(){this.rescue=null;this.routeCache=null;this.routeSide=0;}
+ // A retreat leg may leave an already violated clearance shell, but cannot
+ // enter another one, get closer to the offending convex polygon, or cross
+ // solid geometry. Projection onto a convex polygon gives an outward
+ // supporting normal, so its dot product tests the whole straight segment.
+ rescueFallbackValid(start,end,player,obs){
+  const travel=sub(end,start);
+  if(!playerFree(end,player,this.playerRadius))return false;
+  if(player){
+   if(dist(start,player)>=this.playerRadius-1e-6){
+    if(segmentPointDistance2(start,end,player)<this.playerRadius*this.playerRadius-1e-8)return false;
+   }else if(dot(sub(start,player),travel)<-1e-8)return false;
+  }
+  if(!allFree(end,obs,this.clearance))return false;
+  if(segmentFree(start,end,obs,this.clearance))return true;
+  // A normal LOS failure can only be excused for a shell violated at start.
+  const low=[Math.min(start[0],end[0]),Math.min(start[1],end[1])],
+        high=[Math.max(start[0],end[0]),Math.max(start[1],end[1])];
+  for(const o of obs){
+   if(!aabbOverlaps(low,high,o))continue;
+   const m=pointPolygonMeasure(start,o.poly);
+   if(m.inside)return false;
+   if(m.d2>=this.clearance*this.clearance-1e-10){
+    if(!segmentFree(start,end,[o],this.clearance))return false;
+   }else{
+    const closest=this.rescueClosestPoint(start,o.poly);
+    if(!closest||dot(sub(start,closest),travel)<-1e-9||
+       !segmentFree(start,end,[o],0))return false;
+   }
+  }
+  return true;
+ }
+ rescueClosestPoint(center,poly){
+  let chosen=null,best=Infinity;
+  for(let i=0;i<poly.length;i++){
+   const a=poly[i],b=poly[(i+1)%poly.length],ab=sub(b,a);
+   const t=bound(dot(sub(center,a),ab)/Math.max(1e-12,dot(ab,ab)),0,1);
+   const p=add(a,mul(ab,t)),d2=dot(sub(center,p),sub(center,p));
+   if(d2<best){best=d2;chosen=p;}
+  }
+  return chosen;
+ }
+ // Search fixed-radius retreat rings, longest first. Prefer the direction
+ // away from the closest furniture and more clearance from adjacent pieces.
+ // Keep recent retreat destinations/origins out of the next choice if possible.
+ findRescueFallback(center,want,player,obs,recent){
+  const max=Math.min(this.radius,this.rescueFallbackStep);
+  const min=Math.min(max,this.rescueFallbackMinStep);
+  if(!(min>0)||!allFree(center,obs,0))return null;
+  let base=unit(sub(center,want)),nearest=Infinity;
+  const furniture=obs.filter(o=>o.id!=='HMD');
+  for(const o of furniture){
+   const closest=this.rescueClosestPoint(center,o.poly);
+   if(!closest)continue;
+   const delta=sub(center,closest),distance=norm(delta);
+   if(distance<nearest&&distance>1e-8){nearest=distance;base=unit(delta);}
+  }
+  let repeated=null;
+  const rings=Math.max(1,Math.ceil((max-min)/.05));
+  for(let ring=0;ring<=rings;ring++){
+   const step=max-(max-min)*ring/rings;
+   let best=null,score=-Infinity,repeatBest=null,repeatScore=-Infinity;
+   for(let k=0;k<24;k++){
+    const a=k*Math.PI/12,c=Math.cos(a),s=Math.sin(a);
+    const dir=[c*base[0]-s*base[1],s*base[0]+c*base[1]];
+    const p=add(center,mul(dir,step));
+    if(!this.rescueFallbackValid(center,p,player,obs))continue;
+    let gap=.80;
+    for(const o of furniture)gap=Math.min(gap,Math.sqrt(pointPolygonMeasure(p,o.poly).d2));
+    const value=gap+.10*dot(dir,base);
+    if(recent.some(q=>dist(p,q)<.20)){
+     if(value>repeatScore){repeatScore=value;repeatBest=p;}
+    }else if(value>score){score=value;best=p;}
+   }
+   if(best)return best;
+   if(!repeated&&repeatBest)repeated=repeatBest;
+  }
+  return repeated;
+ }
+ // Lock the selected retreat point until arrival, invalidation, or a new
+ // stall. The graph is retried at its existing interval during this movement.
+ rescueFallbackWaypoint(center,want,player,obs,now){
+  let previous=this.rescueFallback;
+  if(previous&&dist(previous.want,want)>=this.goalChange){
+   previous=null;this.rescueFallback=null;
+  }
+  if(previous?.point){
+   const remaining=dist(center,previous.point);
+   const reach=Math.min(this.rescueFallbackReach,previous.initialDistance*.45);
+   const valid=remaining>reach&&remaining<=this.radius+1e-8&&
+     this.rescueFallbackValid(center,previous.point,player,obs);
+   if(valid){
+    if(previous.progressDistance-remaining>=this.moveThreshold){
+     previous.progressDistance=remaining;previous.progressAt=now;
+    }
+    if(now-previous.progressAt<this.rescueFallbackStall)return previous.point;
+   }
+  }else if(previous&&now-previous.at<this.routeInterval&&
+            dist(center,previous.origin)<this.moveThreshold)return null;
+  const recent=previous?.recent?.slice()??[];
+  if(previous?.point){
+   recent.push(previous.origin,previous.point);
+   while(recent.length>6)recent.shift();
+  }
+  const point=this.findRescueFallback(center,want,player,obs,recent);
+  this.rescueFallback={point,want:want.slice(),origin:center.slice(),at:now,
+    progressDistance:point?dist(center,point):0,progressAt:now,recent,
+    initialDistance:point?dist(center,point):0};
+  return point;
+ }
+ rescueReset(){this.rescue=null;this.routeCache=null;this.routeSide=0;this.rescueFallback=null;this.rescueGridAttempt=null;}
  freeCandidates(start,obs,player){
   const pts=[];
   for(const offset of this.offsets){
@@ -323,7 +441,7 @@ export class SafeTargetPlanner{
  // Compute a collision-free visibility graph in the nearby XY region. A*
  // searches the full route, not just the first one or two obstructing boxes.
  // This runs only on a true rescue stall or when the cached route is invalid.
- visibilityRoute(center,want,player,fullObs){
+ visibilityRoute(center,want,player,fullObs,cornerExtra=this.routeCornerExtra){
   if(!allFree(center,fullObs,this.clearance))return null;
   const delta=sub(want,center),distance=norm(delta);
   if(distance<.15)return null;
@@ -352,8 +470,8 @@ export class SafeTargetPlanner{
   }
   const nodes=[center,goal];
   const corners=[];
-  for(const o of nearby)for(const corner of offsetCorners(o.poly,this.clearance,this.routeCornerExtra)){
-   if(dist(corner,center)>this.rescueGraphRadius+this.routeCornerExtra+.5||
+  for(const o of nearby)for(const corner of offsetCorners(o.poly,this.clearance,cornerExtra)){
+   if(dist(corner,center)>this.rescueGraphRadius+cornerExtra+.5||
       !allFree(corner,fullObs,this.clearance)||
       !playerFree(corner,player,this.playerRadius))continue;
    if(corners.some(c=>dist(c,corner)<.035))continue;
@@ -404,6 +522,92 @@ export class SafeTargetPlanner{
    }
   }
   return null;
+ }
+ // Fine grid route for a narrow passage missed by the corner graph (e.g.
+ // offset corners filtered by overlapping compound collider polygons).
+ // The grid does not approximate the collision clearance: every node and
+ // edge still uses the original polygon checks, including diagonal edges.
+ rescueGridRoute(center,want,player,fullObs){
+  const step=this.rescueGridStep,radius=Math.min(this.rescueGraphRadius,this.rescueGridRadius);
+  if(!(step>0&&radius>=step)||!allFree(center,fullObs,this.clearance)||
+     !playerFree(center,player,this.playerRadius))return null;
+  const distance=dist(center,want);
+  if(distance<.15)return null;
+  const goal=add(center,mul(sub(want,center),Math.min(1,radius/distance)));
+  if(!allFree(goal,fullObs,this.clearance)||!playerFree(goal,player,this.playerRadius))return null;
+  const half=Math.ceil(radius/step),width=2*half+1,count=width*width;
+  // Bound allocation even if configuration is changed.
+  if(count>50000||this.rescueGridMaxExpanded<=0)return null;
+  const nearby=fullObs.filter(o=>aabbOverlaps(
+    [center[0]-radius-step,center[1]-radius-step],
+    [center[0]+radius+step,center[1]+radius+step],o));
+  const start=half*width+half,points=new Array(count),status=new Uint8Array(count);
+  const point=i=>points[i]??(points[i]=[center[0]+(i%width-half)*step,
+    center[1]+(Math.floor(i/width)-half)*step]);
+  const free=i=>{
+   if(status[i])return status[i]===1;
+   const p=point(i),ok=dist(center,p)<=radius+1e-8&&
+     allFree(p,nearby,this.clearance)&&playerFree(p,player,this.playerRadius);
+   status[i]=ok?1:2;return ok;
+  };
+  const edgeFree=(a,b)=>segmentFree(a,b,nearby,this.clearance)&&
+     (!player||segmentPointDistance2(a,b,player)>=this.playerRadius*this.playerRadius-1e-8);
+  const g=new Float64Array(count).fill(Infinity),parent=new Int32Array(count).fill(-1),
+        closed=new Uint8Array(count),heap=[];
+  // Bounded min-heap keeps fallback cost predictable on Quest.
+  const push=(id,f)=>{
+   let i=heap.length;heap.push([id,f]);
+   while(i){const up=(i-1)>>1;if(heap[up][1]<=f)break;
+    heap[i]=heap[up];i=up;}
+   heap[i]=[id,f];
+  };
+  const pop=()=>{
+   const first=heap[0],last=heap.pop();if(!heap.length)return first;
+   let i=0;while(2*i+1<heap.length){
+    let child=2*i+1;
+    if(child+1<heap.length&&heap[child+1][1]<heap[child][1])child++;
+    if(heap[child][1]>=last[1])break;
+    heap[i]=heap[child];i=child;
+   }
+   heap[i]=last;return first;
+  };
+  g[start]=0;push(start,distance);
+  const dirs=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+  let reached=-1,expanded=0;
+  while(heap.length&&expanded<this.rescueGridMaxExpanded){
+   const [i]=pop();if(closed[i])continue;
+   closed[i]=1;expanded++;
+   const a=point(i);
+   // Attach the true goal directly when visible, rather than forcing a
+   // rounded final cell to fit a very narrow opening.
+   if(dist(a,goal)<=step*6+1e-8&&edgeFree(a,goal)){reached=i;break;}
+   const x=i%width,y=Math.floor(i/width);
+   for(const [dx,dy] of dirs){
+    const nx=x+dx,ny=y+dy;
+    if(nx<0||ny<0||nx>=width||ny>=width)continue;
+    const j=ny*width+nx;
+    if(closed[j]||!free(j))continue;
+    const score=g[i]+step*Math.hypot(dx,dy);
+    if(score>=g[j]-1e-10||!edgeFree(a,point(j)))continue;
+    g[j]=score;parent[j]=i;push(j,score+dist(point(j),goal));
+   }
+  }
+  if(reached<0)return null;
+  const raw=[];for(let i=reached;i>=0;i=parent[i]){
+   raw.push(point(i));if(i===start)break;
+  }
+  raw.reverse();if(!raw.length||dist(raw[0],center)>1e-8)return null;
+  if(dist(raw[raw.length-1],goal)>1e-8)raw.push(goal);
+  // String-pull the grid path using exact clearance, so Walking receives
+  // meaningful lookahead targets instead of a succession of 5cm cells.
+  const path=[raw[0]];
+  for(let i=0;i<raw.length-1;){
+   let j=raw.length-1;while(j>i+1&&!edgeFree(raw[i],raw[j]))j--;
+   path.push(raw[j]);i=j;
+  }
+  if(path.length<2)return null;
+  const side=Math.sign(cross(sub(want,center),sub(path[1],center)));
+  return {path,side,cost:g[reached]+dist(point(reached),goal),want:want.slice(),index:1};
  }
  // A temporary lookahead beyond an INTERMEDIATE A* vertex. Never mutate
  // the vertex itself or extend the last destination. Prefer the incoming
@@ -457,15 +661,21 @@ export class SafeTargetPlanner{
   if(!route?.path?.length||route.path.length<2)return null;
   const first=Math.max(1,Math.min(route.path.length-1,route.index??1));
   const last=route.path.length-1;
+  const strictPlayer=route.mode==='RESCUE A* NARROW'||route.mode==='RESCUE GRID A*';
+  const travelFree=p=>segmentFree(center,p,fullObs,this.clearance)&&
+      (!strictPlayer||!player||(
+       dist(center,player)>=this.playerRadius-1e-6?
+       segmentPointDistance2(center,p,player)>=this.playerRadius*this.playerRadius-1e-8:
+       dot(sub(p,center),sub(center,player))>=-1e-8));
   let index=first;
   while(index<last&&dist(center,route.path[index])<=this.rescueCornerReach)index++;
   for(let j=last;j>=index;j--){
    const target=route.path[j],length=dist(center,target);
-   if(length<.07||!segmentFree(center,target,fullObs,this.clearance))continue;
+   if(length<.07||!travelFree(target))continue;
    const p=add(center,mul(sub(target,center),Math.min(1,this.radius/length)));
    if(!playerFree(p,player,this.playerRadius)||
       !allFree(p,fullObs,this.clearance)||
-      !segmentFree(center,p,fullObs,this.clearance))continue;
+      !travelFree(p))continue;
    route.index=j;
    if(j<last){
     const push=this.rescueCornerPush(center,target,route.path[j+1],player,fullObs);
@@ -490,7 +700,9 @@ export class SafeTargetPlanner{
   for(let i=index;i<path.length;i++){
    if(!allFree(path[i],fullObs,this.clearance)||
       !playerFree(path[i],player,this.playerRadius))return false;
-   if(i>index&&!segmentFree(path[i-1],path[i],fullObs,this.clearance))return false;
+   if(i>index&&(!segmentFree(path[i-1],path[i],fullObs,this.clearance)||
+     ((route.mode==='RESCUE A* NARROW'||route.mode==='RESCUE GRID A*')&&player&&
+       segmentPointDistance2(path[i-1],path[i],player)<this.playerRadius*this.playerRadius-1e-8)))return false;
   }
   return true;
  }
@@ -522,30 +734,51 @@ export class SafeTargetPlanner{
    // Keep a single side and its waypoints while the original route is safe;
    // this avoids left/right oscillation on each 30Hz control tick.
    cache.point=waypoint;
-   return {point:waypoint,mode:'RESCUE A*'};
+   return {point:waypoint,mode:cache.mode??'RESCUE A*'};
   }
   const cachedValid=!changed&&!!(cache?.point&&
     dist(cache.point,center)>.30&&dist(cache.point,center)<=this.radius+1e-6&&
     playerFree(cache.point,player,this.playerRadius)&&
     allFree(cache.point,fullPathObs,this.clearance)&&
-    segmentFree(center,cache.point,fullPathObs,this.clearance));
+    segmentFree(center,cache.point,fullPathObs,this.clearance)&&
+    (!(cache.mode==='RESCUE A* NARROW'||cache.mode==='RESCUE GRID A*')||!player||
+     (dist(center,player)>=this.playerRadius-1e-6?
+      segmentPointDistance2(center,cache.point,player)>=this.playerRadius*this.playerRadius-1e-8:
+      dot(sub(cache.point,center),sub(center,player))>=-1e-8)));
   // Avoid repeated graph builds if no viable route exists. A genuinely
   // blocked cached waypoint invalidates immediately, regardless of interval.
   if(cache&&!cache.path&&now-cache.at<this.routeInterval){
-   return cachedValid?{point:cache.point,mode:'RESCUE A*'}:null;
+   return cachedValid?{point:cache.point,mode:cache.mode??'RESCUE A*'}:null;
   }
-  const selection=this.visibilityRoute(center,want,player,fullPathObs);
-  if(selection){
+  const accept=(selection,mode)=>{
+   if(!selection)return null;
+   selection.mode=mode;
    const next=this.rescueWaypoint(selection,center,player,fullPathObs);
-   if(next){
-    if(selection.side)this.routeSide=selection.side;
-    this.routeCache={...selection,at:now,root:center.slice(),point:next};
-    return {point:next,mode:'RESCUE A*'};
+   if(!next)return null;
+   if(selection.side)this.routeSide=selection.side;
+   this.routeCache={...selection,at:now,root:center.slice(),point:next};
+   this.rescueGridAttempt=null;
+   return {point:next,mode};
+  };
+  let result=accept(this.visibilityRoute(center,want,player,fullPathObs),'RESCUE A*');
+  if(!result&&allFree(center,fullPathObs,this.clearance)){
+   // Retry narrower graph corners before asking the actor to retreat.
+   // Only the extra corner offset changes; all collision tests still use
+   // this.clearance. If the narrow graph fails, try the actual free grid.
+   if(this.routeCornerExtraFallback<this.routeCornerExtra)
+    result=accept(this.visibilityRoute(center,want,player,fullPathObs,
+        Math.max(0,this.routeCornerExtraFallback)),'RESCUE A* NARROW');
+   const last=this.rescueGridAttempt;
+   if(!result&&(!last||now-last.at>=this.rescueGridRetry||
+      dist(center,last.root)>=this.moveThreshold||dist(want,last.want)>=this.goalChange)){
+    this.rescueGridAttempt={at:now,root:center.slice(),want:want.slice()};
+    result=accept(this.rescueGridRoute(center,want,player,fullPathObs),'RESCUE GRID A*');
    }
   }
+  if(result)return result;
   // Keep a still-reachable waypoint if a transient replan fails rather than
   // snapping the command back to the root or the nearest GRID point.
-  if(cachedValid)return {point:cache.point,mode:'RESCUE A*'};
+  if(cachedValid)return {point:cache.point,mode:cache.mode??'RESCUE A*'};
   this.routeCache={at:now,root:center.slice(),want:want.slice(),point:null,path:null};
   return null;
  }
@@ -641,8 +874,16 @@ export class SafeTargetPlanner{
    // A blocked full goal plus arrival at the last safe target requests A*
    // immediately. Otherwise retain the original movement/time stall trigger.
    const rescue=this.rescueTry(center,goal,physicalPlayer,relevant,now,heightRelevant,arrivedAtSafe);
-   if(rescue){raw=rescue.point;mode=rescue.mode;}
-   else if(!this.rescue?.active&&
+   if(rescue){raw=rescue.point;mode=rescue.mode;this.rescueFallback=null;}
+   else if(this.rescue?.active&&this.routeCache&&!this.routeCache.path&&
+          (this.rescueFallback?.point||dist(raw,center)<this.rescueMinReach)){
+    // Do not replace a usable regular target just because a graph failed.
+    // When no meaningful walking target remains, retreat independently of
+    // the graph. The existing rescue retry loop can take over as soon as
+    // the root reaches a position from which A* succeeds.
+    const escape=this.rescueFallbackWaypoint(center,goal,physicalPlayer,relevant,now);
+    if(escape){raw=escape;mode='RESCUE FALLBACK';context=relevant;avoidance=true;}
+   }else if(!this.rescue?.active&&
        segmentFree(center,direct,directRelevant,this.clearance)){
     // Rescue has genuinely finished: restore the longer 2m direct target.
     raw=direct;context=directRelevant;limit=this.directRadius;avoidance=false;mode='DIRECT';
@@ -659,7 +900,7 @@ export class SafeTargetPlanner{
   }
   // Newton's output smoothing does not invalidate a clearance escape. Check
   // the full path again; otherwise prefer the just-validated raw waypoint.
-  const rawEscape=mode==='CLEARANCE ESCAPE'||mode==='NEAR ESCAPE';
+  const rawEscape=mode==='CLEARANCE ESCAPE'||mode==='NEAR ESCAPE'||mode==='RESCUE FALLBACK';
   // A stale lateral waypoint can keep the green marker curving even after
   // the true straight path opens. Do not carry Rescue smoothing across the
   // explicit full-LOS recovery: the new direct waypoint is already validated.
@@ -667,6 +908,12 @@ export class SafeTargetPlanner{
   let result;
   if(rawEscape||directRecovered){this.lastStamp=now;this.hasSafe=true;result=raw;}
   else result=this.smooth(old,raw,center,physicalPlayer,context,avoidance,limit,now);
+  if((mode==='RESCUE A* NARROW'||mode==='RESCUE GRID A*')&&
+     (!segmentFree(center,result,heightRelevant,this.clearance)||
+      (physicalPlayer&&(dist(center,physicalPlayer)>=this.playerRadius-1e-6?
+       segmentPointDistance2(center,result,physicalPlayer)<this.playerRadius*this.playerRadius-1e-8:
+       dot(sub(result,center),sub(center,physicalPlayer))< -1e-8))))
+   result=raw;
   this.safe=result;this.modeSet(mode);return result;
  }
  // Diagnostic/compatibility helper: use the same polygons as the last
