@@ -22,7 +22,7 @@ export class FurnitureController{
   // Ordinary manual/transfer EXIT: after 1s without XY progress, extend
   // both retreat targets continuously at a fixed world-XY speed (m/s).
   // Keep the initial exit target and the separate stall-retry exit unchanged.
-  this.exitStallTime=1.0;this.exitExtensionSpeed=1.0;this.stallTime=1.0;
+  this.exitStallTime=0.5;this.exitExtensionSpeed=0.3;this.stallTime=1.0;
   this._exitExtension=null;
   // Newton furniture_stall_retry_*; shorten the Web-only retry exit to avoid excessive travel.
   this.stallZMotion=.03;this.stallRootMotion=.03;
