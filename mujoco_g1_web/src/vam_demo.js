@@ -152,7 +152,7 @@ export class VaMFurnitureDemo extends OfflineFurnitureDemo{
   this._moveRetryAfter=now+500;
   const approach=this._approach(id,root);
   if(!approach)return;
-  if(c.stage==='turn'||c.stage==='approach'){
+  if(c.stage==='turn'||c.stage==='approach'||c.stage==='settle'){
    this._lockApproach(id,approach); // restart pending gate for the new location
   }else{
    // Do not restart an in-progress EXIT from the previous furniture.

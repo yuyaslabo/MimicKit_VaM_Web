@@ -41,7 +41,7 @@ const safeNavInfo={mode:'DIRECT',obstacles:0,clearance:.20,searchRadius:1.20,dir
 // Read-only approach diagnostics. The coordinates are sourced from the same
 // walking observation override as the neural policy, not a separate estimator.
 const approachDisplay={phase:'idle',atom:'none',basicX:0,basicY:0,basicDistance:'-',
-  nearestDistance:'-',turnError:'-',turnThreshold:40,gateThreshold:.30,
+  nearestDistance:'-',turnError:'-',turnThreshold:40,gateThreshold:1.00,
   policyTargetX:'-',policyTargetY:'-',localX:'-',localY:'-',facingX:'-',facingY:'-',
   policyOverride:'no'};
 const approachVisual={show:true};
@@ -1238,7 +1238,7 @@ function initThree(){
   arrow.position.set(root[0],root[1],.08);
   arrow.setDirection(new THREE.Vector3(basicFacing[0],basicFacing[1],0));
   const f=furnitureController,cmd=f?.walkingOverride,info=f?.approachInfo;
-  const display=approachVisual.show&&f&&(f.stage==='pending'||f.stage==='turn'||f.stage==='approach');
+  const display=approachVisual.show&&f&&(f.stage==='pending'||f.stage==='turn'||f.stage==='approach'||f.stage==='settle');
   const active=display&&!!cmd?.localTarget;
   approachRing.visible=active;approachArrow.visible=active;aimLine.visible=active;
   basicArrow.visible=!!display;
@@ -1268,7 +1268,7 @@ function initThree(){
    approachDisplay.basicDistance=info.basicDistance==null?'-':info.basicDistance.toFixed(3);
    approachDisplay.nearestDistance=info.nearestDistance==null?'-':info.nearestDistance.toFixed(3);
    approachDisplay.turnError=info.turnErrorDeg==null?'-':info.turnErrorDeg.toFixed(1);
-   approachDisplay.policyOverride=active?'TURN/APPROACH raw 4D':'normal';
+   approachDisplay.policyOverride=active?`${f.stage.toUpperCase()} raw 4D`:'normal';
    approachDisplay.policyTargetX=active?cmd.target[0].toFixed(3):safeTargetXY.x.toFixed(3);
    approachDisplay.policyTargetY=active?cmd.target[1].toFixed(3):safeTargetXY.y.toFixed(3);
    approachDisplay.localX=active?cmd.localTarget[0].toFixed(3):'-';

@@ -1,5 +1,5 @@
 // Browser controller for pre-registered compound furniture. Mirrors the
-// Newton turn -> backward approach -> furniture -> exit phase structure.
+// Newton turn -> backward approach -> settle -> furniture -> exit phase structure.
 // Exact Newton's large obstacle/rescue planner and dense target pool are not
 // reproduced here; those require a separate parity verification.
 import {headingLocal,quatRotate,quatConj} from './web_runtime.js';
@@ -13,6 +13,8 @@ export class FurnitureController{
   this.manualTarget=null;this.manualFacing=null;
   this.near=.90; // Basic-target placement limit only; no TURN proximity gate.
   this.basicGate=1.00;this.switchDistance=.70;this.approachDistance=.15;
+  this.approachSettleTime=1.5; // s, zero XY Walking target before normal Furniture entry
+  this._approachSettleSince=null;
   this.turnAngleDeg=30;this.targetClearance=.08;this.headDistance=.45;
   this.rearRootRadius=.60; // XY radius from nearest eligible Root, only without inset
   this.rearRootHalfAngleDeg=25; // either side of the rear heading, independent of TURN
@@ -39,7 +41,7 @@ export class FurnitureController{
   this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,
     active:false,localPosition:null,localFacing:null,worldTarget:null,worldFacing:null};
  }
- reset(){this.stage='idle';this.id=null;this.pair=null;this.exitPair=null;this.locked=null;this.manualTarget=null;this.manualFacing=null;this.walkingOverride=null;this._exitWindow=null;this._exitExtension=null;this._activeWindow=null;this._stallRetryKey=null;this._stallExit=false;this._stallExitStart=null;this._stallExitDir=null;this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,active:false,localPosition:null,localFacing:null,worldTarget:null,worldFacing:null};}
+ reset(){this._approachSettleSince=null;this.stage='idle';this.id=null;this.pair=null;this.exitPair=null;this.locked=null;this.manualTarget=null;this.manualFacing=null;this.walkingOverride=null;this._exitWindow=null;this._exitExtension=null;this._activeWindow=null;this._stallRetryKey=null;this._stallExit=false;this._stallExitStart=null;this._stallExitDir=null;this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,active:false,localPosition:null,localFacing:null,worldTarget:null,worldFacing:null};}
  get active(){return this.stage==='active'||this.stage==='exit';}
  status(){
   if(this.stage==='exit'&&this.locked!==null&&this.locked!==this.id)
@@ -50,6 +52,7 @@ export class FurnitureController{
   if(!this.scene.get(id))return false;
   // A new explicit selection supersedes an automatic stall retry.
   this._stallRetryKey=null;this._stallExit=false;this._stallExitStart=null;this._stallExitDir=null;
+  this._approachSettleSince=null;
   this.locked=id;
   if(this.active){
    // Newton reapproach/transfer: exit current furniture, retain the next lock.
@@ -73,7 +76,7 @@ export class FurnitureController{
  }
  requestExit(root,heading){
   this._stallRetryKey=null;this._stallExit=false;this._stallExitStart=null;this._stallExitDir=null;this._activeWindow=null;
-  if(this.stage==='turn'||this.stage==='approach'||this.stage==='pending'){this.reset();return true;}
+  if(this.stage==='turn'||this.stage==='approach'||this.stage==='settle'||this.stage==='pending'){this.reset();return true;}
   if(this.active){this.locked=null;this.manualTarget=null;this.manualFacing=null;this.stage='exit';this._exitExtension=null;this.exitPair=this.findOrdinaryExit(root,heading,this.exitDistance);this._exitWindow=null;return true;}
   return false;
  }
@@ -490,7 +493,7 @@ export class FurnitureController{
  // An incidental intrusion runs that furniture's 292D exit policy immediately
  // while preserving the original pointed furniture and its frozen basic goal.
  rootIntrusionWhileLocked(root,heading){
-  if(this.locked===null || !['pending','turn','approach'].includes(this.stage))return false;
+  if(this.locked===null || !['pending','turn','approach','settle'].includes(this.stage))return false;
   const choices=[];
   for(const id of this.scene.active.keys()){
    const f=this.scene.get(id);
@@ -506,6 +509,7 @@ export class FurnitureController{
   this.id=id;
   this.pair=this.selectPair(id,root,heading);
   this.enterOrigin=null;
+  this._approachSettleSince=null;
   this.walkingOverride=null;
   this._activeWindow=null;
   this._exitWindow=null;
@@ -552,7 +556,7 @@ export class FurnitureController{
     // Keep the 0.90m limit for basic-target generation, not TURN admission.
     const admitted=inside||(nearest&&(playerInside||id===this.locked));
     // Newton starts a manual locked TURN only once the agent reaches the
-    // WHITE/basic target within 0.30m. Actual root intrusion skips this gate.
+    // WHITE/basic target within basicGate (1.00m by default). Actual root intrusion skips this gate.
     // GUI Enter Nearest has no virtual/manual target: it is not a pointing lock.
    const basicReady=(!this.manualTarget || id!==this.locked || !basicXY ||
                      d2(root,basicXY)<=this.basicGate);
@@ -577,16 +581,17 @@ export class FurnitureController{
     }else {this.stage='pending';this.id=null;}
    }else if(this.locked!==null){
     // Newton keeps its frozen white/basic goal untouched while waiting for
-    // the 0.30m gate. Do not replace its player-facing observation here.
+    // the basicGate distance. Do not replace its player-facing observation here.
     this.stage='pending';
    }else if(this.stage==='pending')this.stage='idle';
   }
-  if(this.stage==='turn'||this.stage==='approach'){
+  if(this.stage==='turn'||this.stage==='approach'||this.stage==='settle'){
    const near=this.scene.nearestOccupied(this.id,root);if(!near){this.reset();return false;}
    // Newton's inside_candidates branch bypasses TURNING and enters Furniture
    // immediately if the root actually penetrated the current furniture.
    if(this.scene.lookupWorld(this.id,root)[1]){
     this.pair=this.selectPair(this.id,root,heading);this.stage='active';
+    this._approachSettleSince=null;
     this._stallRetryKey=null;this.manualTarget=null;this.manualFacing=null;this.walkingOverride=null;
     console.log(`[Furniture] atom=${this.id} enter reason=root_inside (skip TURNING)`);
    }else{
@@ -610,15 +615,30 @@ export class FurnitureController{
       [whiteBasic[0]-root[0],whiteBasic[1]-root[1]]:[0,0];
     this.setWalkingCommand(root,heading,displacement,away);
    }else {
-    // Newton approaches the nearest OCCUPIED cell, stopping at 0.10m.
-    const into=norm2([near.world[0]-root[0],near.world[1]-root[1]]);
-    const step=Math.max(0,near.dist-this.approachDistance);
-    const displacement=[step*into[0],step*into[1]];
-    if(near.dist<=this.switchDistance||this.scene.lookupWorld(this.id,root)[1]){
-     this.pair=this.selectPair(this.id,root,heading);this.stage='active';this.walkingOverride=null;
-     this._stallRetryKey=null;this.manualTarget=null;this.manualFacing=null;
-     console.log(`[Furniture] atom=${this.id} APPROACH COMPLETE distance=${near.dist.toFixed(3)}; furniture policy ON`);
-    }else this.setWalkingCommand(root,heading,displacement,away);
+    if(near.dist<=this.switchDistance){
+     // After TURN, give Walking a zero displacement target at the current
+     // Root XY on every tick. Keep the away-facing direction unchanged.
+     if(this.stage!=='settle'){
+      this.stage='settle';this._approachSettleSince=null;
+      console.log(`[Furniture] atom=${this.id} SETTLE START distance=${near.dist.toFixed(3)}; wait ${this.approachSettleTime}s`);
+     }
+     // Count only time in the eligible Walking phase, not Recovery.
+     if(!canTurn)this._approachSettleSince=null;
+     else if(this._approachSettleSince===null)this._approachSettleSince=now;
+     if(this._approachSettleSince!==null&&now-this._approachSettleSince>=Math.max(0,this.approachSettleTime)*1000){
+      this.pair=this.selectPair(this.id,root,heading);this.stage='active';this.walkingOverride=null;
+      this._approachSettleSince=null;
+      this._stallRetryKey=null;this.manualTarget=null;this.manualFacing=null;
+      console.log(`[Furniture] atom=${this.id} SETTLE COMPLETE distance=${near.dist.toFixed(3)}; furniture policy ON`);
+     }else this.setWalkingCommand(root,heading,[0,0],away);
+    }else{
+     // Drift outside switchDistance: approach again, then start a fresh hold.
+     if(this.stage==='settle')console.log(`[Furniture] atom=${this.id} SETTLE CANCELLED; APPROACH RESUME`);
+     this.stage='approach';this._approachSettleSince=null;
+     const into=norm2([near.world[0]-root[0],near.world[1]-root[1]]);
+     const step=Math.max(0,near.dist-this.approachDistance);
+     this.setWalkingCommand(root,heading,[step*into[0],step*into[1]],away);
+    }
    }
    if(this.walkingOverride){
     this.approachInfo.active=true;
