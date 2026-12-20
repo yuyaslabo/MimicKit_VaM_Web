@@ -19,10 +19,12 @@ export class FurnitureController{
   // Offline demo only: permit randomized initial furniture head targets from
   // 0 to 90 degrees. Null retains the normal 60/72.5/85 degree candidates.
   this.demoHeadAngleRange=null;this.demoRandom=Math.random;
-  // Ordinary manual/transfer EXIT: after 1s without XY progress, extend
+  // Ordinary manual/transfer EXIT: after the configured stall time, extend
   // both retreat targets continuously at a fixed world-XY speed (m/s).
   // Keep the initial exit target and the separate stall-retry exit unchanged.
-  this.exitStallTime=0.5;this.exitExtensionSpeed=0.3;this.stallTime=1.0;
+  this.exitStallTime=0.5;       // Stall detection time (s)
+  this.exitExtensionSpeed=0.3;  // Target extension speed (m/s)
+  this.stallTime=1.0;
   this._exitExtension=null;
   // Newton furniture_stall_retry_*; shorten the Web-only retry exit to avoid excessive travel.
   this.stallZMotion=.03;this.stallRootMotion=.03;
@@ -716,7 +718,7 @@ export class FurnitureController{
    }else if(this._exitExtension){
     if(d2(this._exitExtension.start,root)>=.03){
      // Once XY progress resumes, freeze the already extended waypoint.
-     // A subsequent stall must satisfy the ordinary 1s detection again.
+     // A subsequent stall must satisfy the configured detection time again.
      this._exitExtension=null;this._exitWindow={t:elapsed,start:root.slice()};
      console.log(`[Furniture] atom=${this.id} exit movement resumed; extension stopped`);
     }else this._advanceExitExtension(root,heading,elapsed);

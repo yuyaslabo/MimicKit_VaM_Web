@@ -110,10 +110,15 @@ export class SafeTargetPlanner{
   this.escapeSpacing=.05;this.rescueStall=1.5;this.moveThreshold=.12;
   this.goalChange=.35;this.rescueMinGoal=.55;this.routeInterval=.35;
   this.routeCornerExtra=.06;
-  // Run a bounded visibility-graph A* only after the existing 1.5s stall.
-  // Preserve its full path until blocked or the desired destination moves.
+  // A reached local waypoint is sufficient to start A* if the full basic
+  // goal is still occluded, even before the usual 1.5s stall timer expires.
+  this.rescueSafeReach=.25; // XY distance to the last actual Walking target (m)
+  // Preserve the full graph path until blocked or the desired destination moves.
   this.rescueGraphRadius=6.0;this.rescueGraphMaxNodes=120;
   this.rescueCornerReach=.28;this.rescueSideSwitchPenalty=.60;
+  // Walking can settle before a fixed graph corner. Lead it past the corner
+  // once nearby, but keep the original graph and final goal unchanged.
+  this.rescueCornerPushTrigger=.45;this.rescueCornerPushReach=.60;
   this.smoothTau=.25;this.smoothSpeed=1.0;this.rescueMinReach=.45;
   // Near furniture, avoid a zero-distance Walking waypoint. A short move
   // strictly away from the nearest collider is allowed even while the root
@@ -400,16 +405,61 @@ export class SafeTargetPlanner{
   }
   return null;
  }
+ // A temporary lookahead beyond an INTERMEDIATE A* vertex. Never mutate
+ // the vertex itself or extend the last destination. Prefer the incoming
+ // ray, then a visible portion of the outgoing edge or a shorter ray.
+ rescueCornerPush(center,vertex,next,player,obs){
+  const delta=sub(vertex,center),length=norm(delta);
+  const reach=Math.min(this.radius,this.rescueCornerPushReach);
+  if(length>this.rescueCornerPushTrigger||reach<=length+.025)return null;
+  const safe=p=>{
+   if(!playerFree(p,player,this.playerRadius)||
+      !allFree(p,obs,this.clearance)||
+      !segmentFree(center,p,obs,this.clearance))return false;
+   if(!player)return true;
+   // When outside the HMD exclusion circle, don't cross it. When already
+   // inside, allow only a monotonically outward escape from the player.
+   return dist(center,player)>=this.playerRadius-1e-6?
+     segmentPointDistance2(center,p,player)>=this.playerRadius*this.playerRadius-1e-8:
+     dot(sub(p,center),sub(center,player))>=-1e-8;
+  };
+  const ray=length>=.07?mul(delta,1/length):null;
+  if(ray){
+   const p=add(center,mul(ray,reach));
+   if(safe(p))return p;
+  }
+  let best=null,bestLength=length+.025;
+  const consider=p=>{
+   const d=dist(center,p);
+   if(d<=bestLength||d>reach+1e-8||!safe(p))return;
+   best=p;bestLength=d;
+  };
+  // If the straight extension is blocked, advance along the planned next
+  // edge (only as far as the segment is visible and within lookahead).
+  const edge=sub(next,vertex),edgeLength=norm(edge);
+  if(edgeLength>1e-8){
+   const span=Math.min(edgeLength,reach+length);
+   for(let i=16;i>=1;i--)
+    consider(add(vertex,mul(edge,(span*i/16)/edgeLength)));
+  }
+  if(ray){
+   // A nearby second obstacle may allow only part of the extension.
+   for(let i=1;i<12;i++)
+    consider(add(center,mul(ray,reach-(reach-length)*i/12)));
+  }
+  return best;
+ }
  // Move toward the farthest VISIBLE node of the retained A* route. Clip the
  // immediate command to the existing 1.20m policy lookahead, and skip corners
  // as soon as they become unnecessary. A route is never followed through a
  // newly moved collider or the HMD player clearance.
  rescueWaypoint(route,center,player,fullObs){
   if(!route?.path?.length||route.path.length<2)return null;
-  let index=Math.max(1,Math.min(route.path.length-1,route.index??1));
-  while(index<route.path.length-1&&
-        dist(center,route.path[index])<=this.rescueCornerReach)index++;
-  for(let j=route.path.length-1;j>=index;j--){
+  const first=Math.max(1,Math.min(route.path.length-1,route.index??1));
+  const last=route.path.length-1;
+  let index=first;
+  while(index<last&&dist(center,route.path[index])<=this.rescueCornerReach)index++;
+  for(let j=last;j>=index;j--){
    const target=route.path[j],length=dist(center,target);
    if(length<.07||!segmentFree(center,target,fullObs,this.clearance))continue;
    const p=add(center,mul(sub(target,center),Math.min(1,this.radius/length)));
@@ -417,7 +467,17 @@ export class SafeTargetPlanner{
       !allFree(p,fullObs,this.clearance)||
       !segmentFree(center,p,fullObs,this.clearance))continue;
    route.index=j;
+   if(j<last){
+    const push=this.rescueCornerPush(center,target,route.path[j+1],player,fullObs);
+    if(push)return push;
+   }
    return p;
+  }
+  // Being inside the corner reach radius does not guarantee visibility of
+  // the next vertex. Try the same safe lookahead before discarding the route.
+  for(let j=index-1;j>=first;j--){
+   const push=this.rescueCornerPush(center,route.path[j],route.path[j+1],player,fullObs);
+   if(push){route.index=j;return push;}
   }
   return null;
  }
@@ -434,19 +494,25 @@ export class SafeTargetPlanner{
   }
   return true;
  }
- rescueTry(center,want,player,obs,now,fullPathObs=obs){
+ rescueTry(center,want,player,obs,now,fullPathObs=obs,arrivedAtSafe=false){
   // Do not start rescue when the final target is fully visible. Conversely,
   // local 2m line-of-sight alone must not cancel a multi-furniture route.
   if(dist(want,center)<this.rescueMinGoal||
       (segmentFree(center,want,fullPathObs,this.clearance)&&
        allFree(want,fullPathObs,this.clearance))){this.rescueReset();return null;}
-  if(!obs.length&&!this.rescue?.active){this.rescueReset();return null;}
-  if(!this.rescue){this.rescue={at:now,root:center.slice(),want:want.slice(),active:false};return null;}
-  const r=this.rescue;
-  if(!r.active&&(dist(r.want,want)>=this.goalChange||dist(r.root,center)>=this.moveThreshold)){
-   this.rescue={at:now,root:center.slice(),want:want.slice(),active:false};return null;
+  if(!obs.length&&!this.rescue?.active&&!arrivedAtSafe){this.rescueReset();return null;}
+  if(!this.rescue){
+   this.rescue={at:now,root:center.slice(),want:want.slice(),active:false};
+   if(!arrivedAtSafe)return null;
   }
-  if(!r.active&&now-r.at<this.rescueStall)return null;
+  const r=this.rescue;
+  if(!r.active&&!arrivedAtSafe){
+   if(dist(r.want,want)>=this.goalChange||dist(r.root,center)>=this.moveThreshold){
+    this.rescue={at:now,root:center.slice(),want:want.slice(),active:false};return null;
+   }
+   if(now-r.at<this.rescueStall)return null;
+  }
+  if(!r.active&&arrivedAtSafe)console.info('[SafeTarget] local safe target reached; start A*');
   r.active=true;
   const cache=this.routeCache;
   const changed=!!cache?.want&&dist(cache.want,want)>=this.goalChange;
@@ -534,11 +600,15 @@ export class SafeTargetPlanner{
   const fullDirectClear=allFree(goal,heightRelevant,this.clearance)&&
       segmentFree(center,goal,heightRelevant,this.clearance);
   const rescuedBefore=!!this.rescue?.active;
+  // old is the actual previously published (smoothed) green Walking target,
+  // not a freshly sampled GRID candidate or the constructor's [0,0].
+  const arrivedAtSafe=this.hasSafe&&!fullDirectClear&&length>=this.rescueMinGoal&&
+      dist(center,old)<=this.rescueSafeReach;
   // A clear LOCAL segment may occur halfway through an active detour while
-  // the full goal is still hidden behind furniture.  Do not reset Rescue in
-  // that case: run the same stateful router below.
+  // the full goal is still hidden behind furniture. Do not reset Rescue in
+  // that case, or when arrival at the old target requests a new full route.
   if(segmentFree(center,direct,directRelevant,this.clearance)&&
-      (fullDirectClear||!this.rescue?.active)){
+      (fullDirectClear||(!this.rescue?.active&&!arrivedAtSafe))){
    raw=direct;context=directRelevant;limit=this.directRadius;this.rescueReset();
   }else{
    avoidance=true;
@@ -568,9 +638,9 @@ export class SafeTargetPlanner{
      }else{raw=center;mode='ROOT FALLBACK';}
     }
    }
-   // Newton rescue runs even if the clipped local target is free, provided
-   // the FULL desired goal remains blocked and the robot has stalled.
-   const rescue=this.rescueTry(center,goal,physicalPlayer,relevant,now,heightRelevant);
+   // A blocked full goal plus arrival at the last safe target requests A*
+   // immediately. Otherwise retain the original movement/time stall trigger.
+   const rescue=this.rescueTry(center,goal,physicalPlayer,relevant,now,heightRelevant,arrivedAtSafe);
    if(rescue){raw=rescue.point;mode=rescue.mode;}
    else if(!this.rescue?.active&&
        segmentFree(center,direct,directRelevant,this.clearance)){
