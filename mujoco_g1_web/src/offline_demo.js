@@ -5,7 +5,7 @@
 import {quatRotate} from './web_runtime.js';
 
 // Keep the shared XML registry intact for live Bridge sessions.
-const demoAllowsFurniture=id=>String(id)!=='8303019';
+export const demoAllowsFurniture=id=>String(id)!=='8303019';
 
 const length2=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 const unit2=v=>{const n=Math.hypot(v[0],v[1]);return n>1e-8?[v[0]/n,v[1]/n]:[1,0];};
@@ -141,11 +141,7 @@ export class OfflineFurnitureDemo {
   for(const id of candidates){
    const approach=this._approach(id,root);
    if(!approach)continue;
-   if(!this.controller.enter(id))continue;
-   this.controller.manualTarget=approach.target.slice();
-   this.controller.manualFacing=approach.facing.slice();
-   this.controller.cooldown.delete(id);
-   this.onTarget(approach.target,approach.facing);
+   if(!this._lockApproach(id,approach))continue;
    this.selected=id;this.atom=String(id);this._lastSelected=id;
    this.policyStartedAt=null;this.remaining='—';this.phase='Approaching';
    const cell=this.gridCells.get(id);
@@ -157,6 +153,16 @@ export class OfflineFurnitureDemo {
    return;
   }
   this.phase='No safe approach';this.selected=null;this.atom='none';this._retryAfter=now+2000;
+ }
+ // Shared by the offline and VaM-synchronized showcases. Do not bypass
+ // FurnitureController.enter(): it queues an ordinary EXIT before transfer.
+ _lockApproach(id,approach){
+  if(!this.controller.enter(id))return false;
+  this.controller.manualTarget=approach.target.slice();
+  this.controller.manualFacing=approach.facing.slice();
+  this.controller.cooldown.delete(id);
+  this.onTarget(approach.target,approach.facing);
+  return true;
  }
  start(root,now){
   this.active=true;this.policyStartedAt=null;this.selected=null;this._lastSelected=null;
@@ -197,6 +203,9 @@ export class OfflineFurnitureDemo {
    return stopped?'stopped':null;
   }
   if(!this.active){this.start(root,now);return 'started';}
+  return this._updateActive(root,now);
+ }
+ _updateActive(root,now){
   if(this.selected===null){if(now>=this._retryAfter)this._next(root,now);return null;}
   // Demo dwell starts when the SELECTED furniture's 292D policy becomes
   // active. Never require XY footprint entry: some pieces cannot be climbed.
@@ -221,12 +230,7 @@ export class OfflineFurnitureDemo {
    if(this.controller.stage==='idle'&&now>=this._retryAfter){
     this._retryAfter=now+3000;
     const id=this.selected,approach=this._approach(id,root);
-    if(approach&&this.controller.enter(id)){
-     this.controller.manualTarget=approach.target.slice();
-     this.controller.manualFacing=approach.facing.slice();
-     this.controller.cooldown.delete(id);
-     this.onTarget(approach.target,approach.facing);
-    }
+    if(approach)this._lockApproach(id,approach);
    }
   }
   return null;

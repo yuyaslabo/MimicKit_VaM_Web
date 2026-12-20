@@ -11,6 +11,7 @@ import {VRDirectGrab} from './vr_direct_grab.js';
 import {HMDTargetController,SafeTargetPlanner} from './target_navigation.js';
 import {readContactSupport} from './contact_support.js';
 import {OfflineFurnitureDemo,demoBasicTargetDirection} from './offline_demo.js';
+import {VaMFurnitureDemo} from './vam_demo.js';
 import {followCameraRoot} from './camera_follow.js';
 import {StallNoiseFallback} from './recovery_stall_noise.js';
 import {furnitureContactGate} from './furniture_contact_gate.js';
@@ -28,7 +29,10 @@ const stallNoiseFallback=new StallNoiseFallback({
 });
 const bridge=new BridgeClient();
 let furnitureScene=null, furnitureController=null, furnitureAssets=new Map(), furnitureVisual=[];
-let offlineDemo=null;
+let offlineDemo=null,vamDemo=null;
+let liveEnvReady=false; // Set only by ENV1 in the current WebSocket session.
+const demoDriving=()=>!!(offlineDemo?.active||vamDemo?.active);
+const vamDemoManualControls=[];
 const hmdTarget=new HMDTargetController();
 let safePlanner=null;let safeTargetXY={x:0,y:0};
 let safePlannerSuspended=false;
@@ -719,7 +723,7 @@ function buildObservation(mode='walking',cur=getState()) {
    // Demo Walking only: face the WHITE basic target, never the Player direction
    // GUI or the green navigation target. Furniture TURN/APPROACH has already
    // returned via walkingOverride above, preserving its exact Newton 4D input.
-   if(offlineDemo?.active)playerVec=demoBasicTargetDirection(cur.rootPos,[targetXY.x,targetXY.y],
+   if(demoDriving())playerVec=demoBasicTargetDirection(cur.rootPos,[targetXY.x,targetXY.y],
          [Math.cos(heading),Math.sin(heading)]);
    else if(vrState.forwardPoint)playerVec=[vrState.forwardPoint[0]-cur.rootPos[0],vrState.forwardPoint[1]-cur.rootPos[1]];
    else if(vrState.player&&performance.now()-vrState.received<3000)playerVec=[vrState.player[0]-cur.rootPos[0],vrState.player[1]-cur.rootPos[1]];
@@ -756,7 +760,9 @@ async function runPolicy(mode,obs){
 // whenever the VaM Bridge connects. Keep this out of ENV1 and the physics
 // loop: a live connection must not cause repeated teleports.
 function resetAgentOnBridgeConnect(){
- // Stop first: resetHumanoid() must not reselect an offline demo target.
+ // Stop first: resetHumanoid() must not reselect a previous demo target.
+ liveEnvReady=false;
+ if(vamDemo?.stop())for(const control of vamDemoManualControls)control.enable();
  offlineDemo?.stop();
  resetHumanoid();
  // The old demo target / VR samples must not leak into the new live session.
@@ -773,9 +779,38 @@ function resetTrackingAtDemoBoundary(started,root){
  grab.reset();hmdTarget.reset();safePlanner?.reset();
  if(!started){targetXY.x=root[0]+.5;targetXY.y=root[1];}
 }
+// The live demo owns navigation but never owns the ENV1 scene or force paths.
+// Keep the user's existing Track HMD and Target frozen settings intact.
+function resetNavigationAtVaMDemoBoundary(started,root){
+ hmdTarget.reset();safePlanner?.reset();safePlannerSuspended=false;
+ vrState.leftLast=0;vrState.rightLast=0;
+ for(const control of vamDemoManualControls){
+  if(started)control.disable();else control.enable();
+ }
+ if(!started){targetXY.x=root[0]+.5;targetXY.y=root[1];}
+}
+function updateDemos(cur,now,heading){
+ const connected=bridge.state==='connected';
+ // Stop live demo before starting an offline layout on disconnection, since
+ // both demos share a FurnitureController. The reverse order would reset the
+ // newly chosen offline entry lock or its randomized head target settings.
+ if(!connected){
+  liveEnvReady=false;
+  if(vamDemo.update(cur.rootPos,now,false,false,heading)==='stopped')
+   resetNavigationAtVaMDemoBoundary(false,cur.rootPos);
+ }
+ const offlineChange=offlineDemo.update(cur.rootPos,now,connected);
+ if(offlineChange==='started'||offlineChange==='stopped')
+  resetTrackingAtDemoBoundary(offlineChange==='started',cur.rootPos);
+ if(connected){
+  const liveChange=vamDemo.update(cur.rootPos,now,true,liveEnvReady,heading);
+  if(liveChange==='started'||liveChange==='stopped')
+   resetNavigationAtVaMDemoBoundary(liveChange==='started',cur.rootPos);
+ }
+}
 function updateHMDTarget(cur){
- // The offline demo owns the white/basic target; ignore stale VRH1 tracking.
- if(offlineDemo?.active)return;
+ // Both demos own the white/basic target, independent of VRH1 tracking.
+ if(demoDriving())return;
  if(!vrState.followHMD||!vrState.player||!vrState.hmdQuat||performance.now()-vrState.received>3000){
    hmdTarget.reset();return;
  }
@@ -804,8 +839,8 @@ function updateSafeTarget(cur){
  }
  if(safePlannerSuspended){safePlanner?.reset();safePlannerSuspended=false;}
  const desired=[targetXY.x,targetXY.y];
- const p=(vrState.player&&performance.now()-vrState.received<3000)?vrState.player:null;
- const liveHMD=!vrState.targetFrozen&&vrState.followHMD;
+ const p=(!vamDemo?.active&&vrState.player&&performance.now()-vrState.received<3000)?vrState.player:null;
+ const liveHMD=!vamDemo?.active&&!vrState.targetFrozen&&vrState.followHMD;
  const xy=safePlanner?.resolve(cur.rootPos,desired,p,liveHMD,
       (liveHMD&&p)?vrState.hmdQuat:null)??desired;
  safeTargetXY.x=xy[0];safeTargetXY.y=xy[1];
@@ -841,6 +876,12 @@ function handleVRPacket(vals){
   // an external force. It requires a deliberate press AFTER a release sample.
   const grabbed=grab.updateHand(name,trig,hand,now,data?.xpos,bodyMap,CONTACT_BODY_MAP);
   if(grabbed!==undefined)console.log(`[Grab] ${name}: ${grabbed===null?'released/no nearby body':`body ${grabbed}`}`);
+  // While the sync demo chooses furniture, ignore trigger navigation only;
+  // keep the existing continuous grab and VFC1 physics paths operational.
+  if(vamDemo?.active){
+   if(trig<=.10)vrState[key]=false;else if(trig>=.25)vrState[key]=true;
+   vrState[last]=0;continue;
+  }
   if(trig<=.10)vrState[key]=false;
   else if(trig>=.25&&!vrState[key]){
    vrState[key]=true;
@@ -927,6 +968,11 @@ async function initMuJoCo(){
      // Do not overwrite the manual Player direction GUI for offline demos.
      // Furniture approach facing is supplied separately by walkingOverride.
    }});
+ vamDemo=new VaMFurnitureDemo({scene:furnitureScene,controller:furnitureController,
+   onTarget:xy=>{
+     targetXY.x=xy[0];targetXY.y=xy[1];
+     safePlanner?.reset();
+   }});
  furnitureStatus.registered=furnitureAssets.size;
  const fullXML=combineWithFurnitureXML(await xmlRes.text(),furnitureAssets);
  model=mujoco.MjModel.from_xml_string(fullXML);
@@ -978,6 +1024,7 @@ function resetHumanoid(){
  currentAction=null;simulationSeconds=0;accum=0;physTick=0;resetGrace=120;
  policyRouter.reset();stallNoiseFallback.reset();furnitureController?.reset();hmdTarget.reset();
  offlineDemo?.robotReset(Array.from(data.qpos.slice(0,3)),performance.now());
+ vamDemo?.robotReset(Array.from(data.qpos.slice(0,3)),performance.now());
  safePlanner?.reset();safePlannerSuspended=false;
  safeTargetXY.x=targetXY.x;safeTargetXY.y=targetXY.y;
  console.log('[MuJoCo] reset initial root',p,'initial dof',init);
@@ -1184,7 +1231,7 @@ function initThree(){
   // Show the actual demo Walking direction on the original green arrow.
   // The cyan Furniture approach arrow is independent and unchanged.
   const rootHeading=calcHeading([data.qpos[4],data.qpos[5],data.qpos[6],data.qpos[3]]);
-  const basicFacing=(offlineDemo?.active && !furnitureController?.walkingOverride?.localTarget)
+  const basicFacing=(demoDriving() && !furnitureController?.walkingOverride?.localTarget)
       ? demoBasicTargetDirection(root,[targetXY.x,targetXY.y],
           [Math.cos(rootHeading),Math.sin(rootHeading)])
       : defaultDir;
@@ -1257,7 +1304,14 @@ function updateScene(){
 function initGUI(){
  gui=new GUI({title:'MimicKit / MuJoCo'});
  gui.close(); // Start collapsed; click the title bar to expand.
+ gui.add(vamDemo,'enabled').name('VaM Sync Demo');
  gui.add({reset:resetHumanoid},'reset').name('Reset');
+ const vd=gui.addFolder('VaM Sync Demo Settings');
+ vd.add(vamDemo,'phase').name('Demo phase').listen().disable();
+ vd.add(vamDemo,'available').name('Eligible furniture').listen().disable();
+ vd.add(vamDemo,'atom').name('Target Atom').listen().disable();
+ vd.add(vamDemo,'remaining').name('Next selection').listen().disable();
+ vd.add(vamDemo,'holdSeconds',1,120,1).name('Furniture time (s)');
  // Camera follow works with and without the VaM Bridge. No HMD coupling.
  const cam=gui.addFolder('Camera');
  cam.add(cameraFollow,'enabled').name('Follow agent').onChange(()=>{lastCameraFrameMs=0;});
@@ -1282,9 +1336,11 @@ function initGUI(){
  df.add(offlineDemo,'remaining').name('Next selection').listen().disable();
  df.add(offlineDemo,'spacing').name('Grid (m)').listen().disable();
  df.add(offlineDemo,'holdSeconds',1,120,1).name('Furniture time (s)');
- ctrl.add({enter:()=>furnitureController?.enterNearest(getState().rootPos)},'enter').name('Enter nearest furniture');
- ctrl.add({exit:()=>furnitureController?.requestExit(getState().rootPos,calcHeading(getState().rootRot))},'exit').name('Exit furniture');
- ctrl.add({refresh:()=>furnitureController?.requestRefresh(getState().rootPos,calcHeading(getState().rootRot))},'refresh').name('Refresh head target');
+ vamDemoManualControls.push(
+  ctrl.add({enter:()=>furnitureController?.enterNearest(getState().rootPos)},'enter').name('Enter nearest furniture'),
+  ctrl.add({exit:()=>furnitureController?.requestExit(getState().rootPos,calcHeading(getState().rootRot))},'exit').name('Exit furniture'),
+  ctrl.add({refresh:()=>furnitureController?.requestRefresh(getState().rootPos,calcHeading(getState().rootRot))},'refresh').name('Refresh head target')
+ );
  ctrl.add(vrState,'followHMD').name('Track HMD (VR)');ctrl.add(vrState,'targetFrozen').name('Target frozen');
   const approach=gui.addFolder('Furniture approach / Newton observation');
   approach.add(approachVisual,'show').name('Show approach markers');
@@ -1304,7 +1360,11 @@ function initGUI(){
   const visual=gui.addFolder('G1 Appearance (STL)');
  visual.add(visualSettings,'showSTL').name('STL meshes').onChange(refreshVisualVisibility);
  visual.add(visualSettings,'showColliders').name('Collision shapes').onChange(refreshVisualVisibility);
- const t=gui.addFolder('Location target');t.add(targetXY,'x',-5,5,.05).name('Target X');t.add(targetXY,'y',-5,5,.05).name('Target Y');
+ const t=gui.addFolder('Location target');
+ vamDemoManualControls.push(
+  t.add(targetXY,'x',-5,5,.05).name('Target X'),
+  t.add(targetXY,'y',-5,5,.05).name('Target Y')
+ );
  // Read-only diagnostics; the green sphere still uses the *same* values that
  // are fed into the Walking policy observation.
  const nav=gui.addFolder('Walking safe target / Newton');
@@ -1377,12 +1437,10 @@ async function mainLoop(stamp){
  while(accum>=DT&&count<24){
    if(physTick%debugTune.policySteps===0){
       const cur=getState();
-      const demoChange=offlineDemo.update(cur.rootPos,performance.now(),bridge.state==='connected');
-      if(demoChange==='started'||demoChange==='stopped')
-        resetTrackingAtDemoBoundary(demoChange==='started',cur.rootPos);
-      updateHMDTarget(cur);
       const heading=calcHeading(cur.rootRot);
-      const hmd=(vrState.player&&performance.now()-vrState.received<3000)?vrState.player:null;
+      updateDemos(cur,performance.now(),heading);
+      updateHMDTarget(cur);
+      const hmd=(!vamDemo?.active&&vrState.player&&performance.now()-vrState.received<3000)?vrState.player:null;
       const furnitureActive=furnitureController.update(cur.rootPos,heading,performance.now(),hmd,
             !policyRouter.recovering && cur.rootPos[2]>=policyRouter.fall,[targetXY.x,targetXY.y]);
       const mode=policyRouter.choose(cur.rootPos[2],furnitureActive);
@@ -1471,6 +1529,7 @@ async function init(){
         resetTrackingAtDemoBoundary(false,getState().rootPos);
       }
       furnitureScene?.setPoses(poses);
+      liveEnvReady=true;
     };
     bridge.onVR=handleVRPacket;
     bridge.onContact=()=>{furnitureStatus.VFC1++;};

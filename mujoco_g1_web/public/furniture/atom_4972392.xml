@@ -1,0 +1,9 @@
+<mujoco model="vam_atom_4972392">
+  <worldbody>
+    <body name="vam_atom_4972392" pos="10 10 10">
+      <freejoint name="root" />
+      <geom name="simplified_000" type="box" pos="1.2886282 0.0000003 0.1412500" quat="1.00000000 0.00000000 0.00000000 0.00000000" size="0.0290000 1.0050011 0.1912500" mass="5000.0000001" rgba="0.6 0.7 0.3 0.5" contype="1" conaffinity="1" />
+      <geom name="simplified_001" type="box" pos="-0.0000029 0.0000000 -0.2625000" quat="1.00000000 0.00000000 0.00000000 0.00000000" size="1.3225016 1.0050011 0.2125000" mass="5000.0000001" rgba="0.6 0.7 0.3 0.5" contype="1" conaffinity="1" />
+      </body>
+  </worldbody>
+</mujoco>

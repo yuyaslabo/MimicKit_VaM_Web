@@ -118,7 +118,7 @@ export class SafeTargetPlanner{
   // Near furniture, avoid a zero-distance Walking waypoint. A short move
   // strictly away from the nearest collider is allowed even while the root
   // is still inside the CLEARANCE shell (never inside the solid footprint).
-  this.nearEscapeStep=.40;this.nearEscapeMargin=.15;this.nearEscapeTrigger=.22;
+  this.nearEscapeStep=.60;this.nearEscapeMargin=.15;this.nearEscapeTrigger=.22;
   this.offsets=[];for(let y=-this.radius;y<=this.radius+1e-8;y+=this.grid)
    for(let x=-this.radius;x<=this.radius+1e-8;x+=this.grid)
     if(x*x+y*y<=this.radius*this.radius+1e-8)this.offsets.push([x,y]);

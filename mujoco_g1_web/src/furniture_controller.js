@@ -11,7 +11,7 @@ export class FurnitureController{
   this.scene=scene;this.stage='idle';this.id=null;this.locked=null;this.pair=null;this.exitPair=null;
   this.enterOrigin=null;this.cooldown=new Map();this.walkingOverride=null;
   this.manualTarget=null;this.manualFacing=null;
-  this.near=.90;this.basicGate=.30;this.switchDistance=.50;this.approachDistance=.10;
+  this.near=.90;this.basicGate=.30;this.switchDistance=.50;this.approachDistance=.15;
   this.turnAngleDeg=30;this.targetClearance=.08;this.headDistance=.45;
   this.rearRootRadius=.60; // XY radius from nearest eligible Root, only without inset
   this.rearRootHalfAngleDeg=25; // either side of the rear heading, independent of TURN
@@ -19,13 +19,11 @@ export class FurnitureController{
   // Offline demo only: permit randomized initial furniture head targets from
   // 0 to 90 degrees. Null retains the normal 60/72.5/85 degree candidates.
   this.demoHeadAngleRange=null;this.demoRandom=Math.random;
-  // Each stalled ordinary exit extends the root/head retreat waypoint by
-  // 1.0m of travel, NOT a 1.0m exclusion shell around furniture colliders.
-  this.exitStallTime=1.0;this.exitExtraDistance=1.0;this.stallTime=1.0;
-  // Smooth only the extra retreat distance applied by an ordinary exit STALL.
-  // The original exit target is still selected immediately; each +1.0m
-  // extension then moves both root/head targets with an eased transition.
-  this.exitTargetTransitionSeconds=.8;this._exitTargetMotion=null;
+  // Ordinary manual/transfer EXIT: after 1s without XY progress, extend
+  // both retreat targets continuously at a fixed world-XY speed (m/s).
+  // Keep the initial exit target and the separate stall-retry exit unchanged.
+  this.exitStallTime=1.0;this.exitExtensionSpeed=1.0;this.stallTime=1.0;
+  this._exitExtension=null;
   // Newton furniture_stall_retry_*; shorten the Web-only retry exit to avoid excessive travel.
   this.stallZMotion=.03;this.stallRootMotion=.03;
   // Automatic stall retry only. All distances are in metres (XY).
@@ -38,7 +36,7 @@ export class FurnitureController{
   this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,
     active:false,localPosition:null,localFacing:null,worldTarget:null,worldFacing:null};
  }
- reset(){this.stage='idle';this.id=null;this.pair=null;this.exitPair=null;this.locked=null;this.manualTarget=null;this.manualFacing=null;this.walkingOverride=null;this._exitWindow=null;this._exitTargetMotion=null;this._activeWindow=null;this._stallRetryKey=null;this._stallExit=false;this._stallExitStart=null;this._stallExitDir=null;this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,active:false,localPosition:null,localFacing:null,worldTarget:null,worldFacing:null};}
+ reset(){this.stage='idle';this.id=null;this.pair=null;this.exitPair=null;this.locked=null;this.manualTarget=null;this.manualFacing=null;this.walkingOverride=null;this._exitWindow=null;this._exitExtension=null;this._activeWindow=null;this._stallRetryKey=null;this._stallExit=false;this._stallExitStart=null;this._stallExitDir=null;this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,active:false,localPosition:null,localFacing:null,worldTarget:null,worldFacing:null};}
  get active(){return this.stage==='active'||this.stage==='exit';}
  status(){
   if(this.stage==='exit'&&this.locked!==null&&this.locked!==this.id)
@@ -56,7 +54,7 @@ export class FurnitureController{
    // selection becomes a queued entry, never an immediate policy jump.
    const from=this.id;
    this.stage='exit';
-   this._exitTargetMotion=null;
+   this._exitExtension=null;
    if(this.lastRoot)this.exitPair=this.findOrdinaryExit(this.lastRoot,this.lastHeading,this.exitDistance);
    this._exitWindow=null;this._activeWindow=null;
    console.log(`[Furniture] ${from===id?'REAPPROACH':'TRANSFER'} atom=${from} -> ${id}; EXITING first`);
@@ -73,7 +71,7 @@ export class FurnitureController{
  requestExit(root,heading){
   this._stallRetryKey=null;this._stallExit=false;this._stallExitStart=null;this._stallExitDir=null;this._activeWindow=null;
   if(this.stage==='turn'||this.stage==='approach'||this.stage==='pending'){this.reset();return true;}
-  if(this.active){this.locked=null;this.manualTarget=null;this.manualFacing=null;this.stage='exit';this._exitTargetMotion=null;this.exitPair=this.findOrdinaryExit(root,heading,this.exitDistance);this._exitWindow=null;return true;}
+  if(this.active){this.locked=null;this.manualTarget=null;this.manualFacing=null;this.stage='exit';this._exitExtension=null;this.exitPair=this.findOrdinaryExit(root,heading,this.exitDistance);this._exitWindow=null;return true;}
   return false;
  }
  requestRefresh(root,heading,nearestRootOnly=false){
@@ -112,18 +110,73 @@ export class FurnitureController{
   }
   return best;
  }
+ // Reject a high rim using the same furniture-local maximum surface
+ // height that buildRootPool() uses. Also test the ray to the nearest
+ // eligible Root: a low skirt/ledge outside an inset high backrest must
+ // not make the blocked back side appear to be a valid entrance.
+ approachEdgeAllowed(id,target,near=null){
+  const f=this.scene.get(id);
+  if(!f||!f.asset.roots.length)return false;
+  const a=f.asset;
+  if(!a.hasHighApproachSurface)return true; // Flat/entirely low furniture unchanged.
+  const closest=near??this.scene.nearestOccupied(id,target);
+  if(!closest)return false;
+  const max=a.rootSurfaceMaxHeight;
+  const [edgeHeight,occupied]=a.lookup(closest.local);
+  if(!occupied||edgeHeight>max+1e-6)return false;
+  const local=this.scene.localXY(f,target);
+  let dest=null,best=Infinity;
+  for(const r of a.roots){
+   const dx=r[0]-local[0],dy=r[1]-local[1],sq=dx*dx+dy*dy;
+   if(sq<best){best=sq;dest=r;}
+  }
+  if(!dest)return false;
+  const count=Math.max(1,Math.ceil(Math.sqrt(best)/(a.resolution*.5)));
+  for(let i=1;i<=count;i++){
+   const t=i/count,p=[local[0]+(dest[0]-local[0])*t,local[1]+(dest[1]-local[1])*t];
+   const [h,occ]=a.lookup(p);
+   if(occ&&h>max+1e-6)return false;
+  }
+  return true;
+ }
+ _safeApproachTarget(id,xy){
+  for(const atom of this.scene.active.keys())if(!this.scene.outsideClearance(atom,xy,.20))return false;
+  const near=this.scene.nearestOccupied(id,xy);
+  return !!near&&near.dist<=this.near+1e-6&&this.approachEdgeAllowed(id,xy,near);
+ }
+ // If the nearest/pointed side is a high backrest, search the remaining
+ // low exterior edges of the SAME atom. Preserve nominal .70m placement
+ // first; try smaller clearances only if no nominal target is valid.
+ _findLowEdgeApproach(id,reference){
+  const f=this.scene.get(id);
+  if(!f||!f.asset.hasHighApproachSurface||!f.asset.roots.length)return null;
+  const edges=f.asset.lowApproachEdges().map(e=>({
+   world:this.scene.worldXY(f,e.local),
+   dir:quatRotate(f.q,[e.dir[0],e.dir[1],0]).slice(0,2)
+  }));
+  for(const r of [.70,.60,.50,.40,.30,.25]){
+   const candidates=edges.map(e=>{
+    const target=[e.world[0]+r*e.dir[0],e.world[1]+r*e.dir[1]];
+    return {target,facing:e.dir,dist:d2(target,reference)};
+   }).sort((a,b)=>a.dist-b.dist);
+   for(const e of candidates){
+    if(this._safeApproachTarget(id,e.target))return {target:e.target,facing:e.facing};
+   }
+  }
+  return null;
+ }
  // Newton manual lock: use a VIRTUAL player placed on the pointed cell,
  // facing toward the real controller. White/basic target is 0.5m ahead of
  // that virtual pose, not 0.15m from the cell as in the earlier Web build.
  // A reduced-distance / nearby-angle search is only a safety fallback.
  safePointedApproach(hit,hand){
+  const f=this.scene.get(hit.id);
+  if(!f||!f.asset.roots.length)return null;
+  // Fully enclosed tall rims cannot have a valid low entrance; avoid
+  // repeating the expensive angular search for each demo direction.
+  if(f.asset.hasHighApproachSurface&&!f.asset.lowApproachEdges().length)return null;
   const outward=norm2([hand[0]-hit.world[0],hand[1]-hit.world[1]]);
-  const free=xy=>{
-   const near=this.scene.nearestOccupied(hit.id,xy);
-   if(!near||near.dist>this.near+1e-6)return false;
-   for(const id of this.scene.active.keys())if(!this.scene.outsideClearance(id,xy,.20))return false;
-   return true;
-  };
+  const free=xy=>this._safeApproachTarget(hit.id,xy);
   // Match the Newton HMD target placement priority: first the nominal
   // 0.50m ray, then closer points along that ray, then angular alternatives.
   for(let r=.70;r>=.10-1e-9;r-=.025){
@@ -141,7 +194,7 @@ export class FurnitureController{
     if(free(xy))return {target:xy,facing:outward};
    }
   }
-  return null;
+  return this._findLowEdgeApproach(hit.id,hand);
  }
  // Newton _away_direction: nearest eligible root in the prevalidated pool,
  // not the closest COLLISION cell. This distinction matters for tall or
@@ -279,22 +332,65 @@ export class FurnitureController{
   }
   return best;
  }
- // A stall extension changes only the desired target. The actual 292D
- // observation receives the interpolated pair, never a 1m teleport.
- _startExitTargetTransition(goal,elapsed){
-  if(!this.exitPair){this.exitPair=goal;this._exitTargetMotion=null;return;}
-  this._exitTargetMotion={from:this.exitPair.map(p=>p.slice()),
-   to:goal.map(p=>p.slice()),start:elapsed};
+ // Validate the whole small movement of the target, not only its end
+ // point. The destination retains the ordinary exit planner's clearances.
+ _exitExtensionSegmentSafe(from,to){
+  const count=Math.max(1,Math.ceil(d2(from,to)/.025));
+  const active=[...this.scene.active.keys()];
+  for(let i=1;i<=count;i++){
+   const u=i/count,xy=[from[0]+(to[0]-from[0])*u,from[1]+(to[1]-from[1])*u];
+   for(const id of active){
+    const clearance=id===this.id?this.ordinaryExitTargetClearance:this.exitClearance;
+    if(!this.scene.outsideClearance(id,xy,clearance))return false;
+   }
+  }
+  return true;
  }
- _updateExitTargetTransition(elapsed){
-  const m=this._exitTargetMotion;if(!m)return;
-  const duration=Math.max(1e-3,this.exitTargetTransitionSeconds);
-  const progress=(elapsed-m.start)/duration;
-  const t=progress>=1-1e-9?1:Math.max(0,Math.min(1,progress));
-  const eased=t*t*(3-2*t); // smoothstep: no velocity jump at either end
-  this.exitPair=m.from.map((p,i)=>p.map((value,j)=>
-   value+(m.to[i][j]-value)*eased));
-  if(t>=1){this.exitPair=m.to;this._exitTargetMotion=null;}
+ _beginExitExtension(root,elapsed){
+  if(!this.exitPair||!(this.exitExtensionSpeed>0))return;
+  const xy=this.exitPair[0];
+  this._exitExtension={start:root.slice(),lastAt:elapsed,
+   dir:norm2([xy[0]-root[0],xy[1]-root[1]]),retryAt:elapsed,blocked:false};
+  console.log(`[Furniture] atom=${this.id} exit stalled; continuous target extension ${this.exitExtensionSpeed.toFixed(2)}m/s`);
+ }
+ _advanceExitExtension(root,heading,elapsed){
+  const m=this._exitExtension;
+  if(!m||!this.exitPair)return;
+  // Consume only the current tick, never accumulated time after a pause
+  // or blockage. Limit long frame gaps to avoid a target teleport.
+  const dt=Math.min(.10,Math.max(0,elapsed-m.lastAt));m.lastAt=elapsed;
+  const from=this.exitPair[0],distance=d2(from,root);
+  // Retain the ordinary exit planner's 8m search bound.
+  const step=Math.min(Math.max(0,this.exitExtensionSpeed)*dt,Math.max(0,8-distance));
+  if(step<=1e-8)return;
+  const move=dir=>{
+   const dx=dir[0]*step,dy=dir[1]*step;
+   const to=[from[0]+dx,from[1]+dy];
+   // An alternative direction must still move outward; never pull the
+   // retreat target back toward the stalled agent or through furniture.
+   if(d2(to,root)<distance-1e-8||!this._exitExtensionSegmentSafe(from,to))return false;
+   this.exitPair=this.exitPair.map(p=>[p[0]+dx,p[1]+dy,p[2]]);
+   m.dir=dir;if(m.blocked)console.log(`[Furniture] atom=${this.id} continuous extension resumed`);
+   m.blocked=false;
+   return true;
+  };
+  // In free space the target follows a single outward ray at exactly
+  // speed*dt, without 1m waypoints, easing curves or periodic pauses.
+  if(move(m.dir))return;
+  // If a collider blocks the ray, reuse the existing exit search for an
+  // alternative direction, without jumping to that distant waypoint.
+  // Throttle the expensive search; a blocked target remains at its last
+  // safe location and is not advanced by any unspent time.
+  if(elapsed>=m.retryAt){
+   m.retryAt=elapsed+.5;
+   const farther=this.findOrdinaryExit(root,heading,Math.min(8,distance+1.0));
+   if(farther&&d2(farther[0],from)>1e-6){
+    const dir=norm2([farther[0][0]-from[0],farther[0][1]-from[1]]);
+    if(move(dir))return;
+   }
+  }
+  if(!m.blocked)console.log(`[Furniture] atom=${this.id} continuous extension blocked; holding safe target`);
+  m.blocked=true;
  }
  worldPair(){
   if(!this.active||this.id==null)return null;
@@ -410,7 +506,7 @@ export class FurnitureController{
   this.walkingOverride=null;
   this._activeWindow=null;
   this._exitWindow=null;
-  this._exitTargetMotion=null;
+  this._exitExtension=null;
   this.exitPair=null;
   if(id!==locked){
    // Do not consume the lock on the intended furniture. Its manualTarget
@@ -457,7 +553,12 @@ export class FurnitureController{
     // GUI Enter Nearest has no virtual/manual target: it is not a pointing lock.
    const basicReady=(!this.manualTarget || id!==this.locked || !basicXY ||
                      d2(root,basicXY)<=this.basicGate);
-   if(admitted&&(inside||basicReady))candidates.push({id,near:nearest,inside});
+   // A valid basic point near a corner must not start TURN while the
+   // actual agent is still beside the high rim. Preserve root intrusion
+   // and the separate fixed-distance stall-retry behavior.
+   if(admitted&&(inside||basicReady)&&
+       (inside||retryPending||!f.asset.hasHighApproachSurface||
+        this.approachEdgeAllowed(id,root,nearest)))candidates.push({id,near:nearest,inside});
    }
    candidates.sort((a,b)=>Number(b.inside)-Number(a.inside)||(a.near?.dist??1e9)-(b.near?.dist??1e9));
    if(candidates.length){
@@ -560,7 +661,7 @@ export class FurnitureController{
       this._stallExitDir=norm2([escape[0][0]-root[0],escape[0][1]-root[1]]);
       this.locked=this.id;
       this.manualTarget=null;this.manualFacing=null;
-      this.stage='exit';this.exitPair=escape;this._exitTargetMotion=null;this._exitWindow=null;
+      this.stage='exit';this.exitPair=escape;this._exitExtension=null;this._exitWindow=null;
       console.log(`[Furniture] STALL RETRY atom=${this.id}; EXITING target=${escape[0].map(v=>v.toFixed(3))}`);
      }else{
       console.warn(`[Furniture] STALL RETRY atom=${this.id}; no safe exit target, keeping Furniture`);
@@ -569,9 +670,6 @@ export class FurnitureController{
    }else this._activeWindow=null;
   }
   if(this.stage==='exit'){
-   // Apply the scheduled smooth retreat before testing this tick for a new
-   // stall extension. Both root/head references move in sync over 0.8s.
-   this._updateExitTargetTransition(elapsed);
    // Mirror Newton's ordinary exit completion: the root must be OUTSIDE the
    // compound shape and clear of its XY obstacle footprint. Do not require
    // reaching a particular exit waypoint: stall fallback moves that waypoint
@@ -605,29 +703,26 @@ export class FurnitureController{
     return false;
    }
    if(!this.exitPair)this.exitPair=this._stallExit?this.findStallRetryExit(root,heading):this.findOrdinaryExit(root,heading);
-   if(!this._exitWindow)this._exitWindow={t:elapsed,start:root.slice(),
-     minDist:this._stallExit?this.stallRetryExitDistance:this.exitDistance};
+   if(!this._exitWindow)this._exitWindow={t:elapsed,start:root.slice()};
    const w=this._exitWindow;
-   if(elapsed-w.t>=this.exitStallTime){
-    if(d2(w.start,root)<.03){
-     if(this._stallExit){
-      // Automatic retry: a fixed short exit is enough. The generic long
-      // exit-stall fallback would repeatedly move the waypoint farther away
-      // and unnecessarily keep the Furniture policy engaged.
+   if(this._stallExit){
+    // Automatic stall-reentry: preserve the existing fixed retreat target
+    // and original periodic stall detection. Never enable long extension.
+    if(elapsed-w.t>=this.exitStallTime){
+     if(d2(w.start,root)<.03)
       console.log(`[Furniture] STALL RETRY atom=${this.id}; hold nearby exit target (no distance extension)`);
-     }else{
-      // Ordinary manual/transferred exit extends the root/head target by 1.0m per stall.
-      const currentDistance=this.exitPair?d2(root,this.exitPair[0]):0;
-      const requestedDistance=Math.max(w.minDist,currentDistance)+this.exitExtraDistance;
-      const farther=this.findOrdinaryExit(root,heading,requestedDistance);
-      if(farther){
-       this._startExitTargetTransition(farther,elapsed);
-       w.minDist=requestedDistance;
-      }
-      console.log(`[Furniture] atom=${this.id} exit stalled, +${this.exitExtraDistance.toFixed(2)}m target${farther?"":" unavailable"}`);
-     }
+     this._exitWindow={t:elapsed,start:root.slice()};
     }
-    this._exitWindow={t:elapsed,start:root.slice(),minDist:w.minDist};
+   }else if(this._exitExtension){
+    if(d2(this._exitExtension.start,root)>=.03){
+     // Once XY progress resumes, freeze the already extended waypoint.
+     // A subsequent stall must satisfy the ordinary 1s detection again.
+     this._exitExtension=null;this._exitWindow={t:elapsed,start:root.slice()};
+     console.log(`[Furniture] atom=${this.id} exit movement resumed; extension stopped`);
+    }else this._advanceExitExtension(root,heading,elapsed);
+   }else if(elapsed-w.t>=this.exitStallTime){
+    if(d2(w.start,root)<.03)this._beginExitExtension(root,elapsed);
+    this._exitWindow={t:elapsed,start:root.slice()};
    }
   }
   this.approachInfo.phase=this.stage;

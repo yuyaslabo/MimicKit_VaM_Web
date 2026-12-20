@@ -1,0 +1,15 @@
+<mujoco model="vam_atom_4076854">
+  <worldbody>
+    <body name="vam_atom_4076854" pos="10 10 10">
+      <freejoint name="root" />
+      <geom name="simplified_000" type="box" pos="0.1272853 -0.0000002 -0.1960553" quat="1.00000000 0.00000000 0.00000000 0.00000000" size="0.2911187 0.3566038 0.2090776" mass="1250.0000000" rgba="0.6 0.7 0.3 0.5" contype="1" conaffinity="1" />
+      <geom name="simplified_001" type="box" pos="-0.2323917 -0.0020250 -0.0607699" quat="1.00000000 0.00000000 0.00000000 0.00000000" size="0.0843281 0.2307159 0.3443630" mass="1250.0000000" rgba="0.6 0.7 0.3 0.5" contype="1" conaffinity="1" />
+      <geom name="simplified_002" type="box" pos="0.1189322 0.3609063 -0.0608663" quat="1.00000000 0.00000000 0.00000000 0.00000000" size="0.1376428 0.0839285 0.3442666" mass="1250.0000000" rgba="0.6 0.7 0.3 0.5" contype="1" conaffinity="1" />
+      <geom name="simplified_003" type="box" pos="-0.1384891 0.2876135 -0.0607918" quat="1.00000000 0.00000000 0.00000000 0.00000000" size="0.1762751 0.1530296 0.3443411" mass="1250.0000000" rgba="0.6 0.7 0.3 0.5" contype="1" conaffinity="1" />
+      <geom name="simplified_004" type="box" pos="0.1189319 -0.3609062 -0.0608663" quat="1.00000000 0.00000000 0.00000000 0.00000000" size="0.1376428 0.0839285 0.3442666" mass="1250.0000000" rgba="0.6 0.7 0.3 0.5" contype="1" conaffinity="1" />
+      <geom name="simplified_005" type="box" pos="-0.1384892 -0.2876135 -0.0607918" quat="1.00000000 0.00000000 0.00000000 0.00000000" size="0.1762751 0.1530296 0.3443411" mass="1250.0000000" rgba="0.6 0.7 0.3 0.5" contype="1" conaffinity="1" />
+      <geom name="simplified_006" type="box" pos="-0.3497346 0.2383135 -0.3411349" quat="1.00000000 0.00000000 0.00000000 0.00000000" size="0.0349704 0.0498832 0.0639979" mass="1250.0000000" rgba="0.6 0.7 0.3 0.5" contype="1" conaffinity="1" />
+      <geom name="simplified_007" type="box" pos="-0.3497345 -0.2383137 -0.3411349" quat="1.00000000 0.00000000 0.00000000 0.00000000" size="0.0349702 0.0498832 0.0639979" mass="1250.0000000" rgba="0.6 0.7 0.3 0.5" contype="1" conaffinity="1" />
+      </body>
+  </worldbody>
+</mujoco>

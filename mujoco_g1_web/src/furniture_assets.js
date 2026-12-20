@@ -62,6 +62,11 @@ export class FurnitureAsset{
   this.buildRootPool();
  }
  buildRootPool(minHeight=0.10,maxHeight=0.90,inset=0.30,clearance=0.14){
+  // Entry edge checks share the exact same height limit and local bottom
+  // reference as the Root target pool. Rebuild cached edges if it changes.
+  this.rootSurfaceMaxHeight=maxHeight;
+  this.hasHighApproachSurface=this.heights.some(h=>h>maxHeight+1e-6);
+  this._lowApproachEdges=null;
   const eligible=this.surface.filter(v=>v[2]>=minHeight-1e-6&&v[2]<=maxHeight+1e-6);
   // Preserve the original 0.30m inset when at least one candidate is valid.
   // Without any inset point, retain all eligible surface cells so the
@@ -78,6 +83,24 @@ export class FurnitureAsset{
   const roots=insetRoots.length?insetRoots:eligible;
   this.roots=roots.map(([x,y,z])=>[x,y,z+clearance]);
   return this.roots.length;
+ }
+ // Cache low exterior boundary cells with their outward local normals.
+ // Only needed when the ordinary pointed approach cannot find a low edge.
+ lowApproachEdges(){
+  if(this._lowApproachEdges)return this._lowApproachEdges;
+  const edges=[],dirs=[[1,0],[-1,0],[0,1],[0,-1]];
+  const occupied=(ix,iy)=>ix>=0&&iy>=0&&ix<this.nx&&iy<this.ny&&
+   this.occupied[iy*this.nx+ix]!==0;
+  for(let iy=0;iy<this.ny;iy++)for(let ix=0;ix<this.nx;ix++){
+   const i=iy*this.nx+ix,h=this.heights[i];
+   if(!this.occupied[i]||h<=0||h>this.rootSurfaceMaxHeight+1e-6)continue;
+   for(const dir of dirs){
+    if(occupied(ix+dir[0],iy+dir[1]))continue;
+    edges.push({local:[this.origin[0]+ix*this.resolution,this.origin[1]+iy*this.resolution],dir});
+   }
+  }
+  this._lowApproachEdges=edges;
+  return edges;
  }
  lookup([x,y]){
   const ix=Math.floor((x-this.origin[0])/this.resolution+0.5),iy=Math.floor((y-this.origin[1])/this.resolution+0.5);
