@@ -12,7 +12,7 @@ export class FurnitureController{
   this.enterOrigin=null;this.cooldown=new Map();this.walkingOverride=null;
   this.manualTarget=null;this.manualFacing=null;
   this.near=.90; // Basic-target placement limit only; no TURN proximity gate.
-  this.basicGate=1.00;this.switchDistance=.70;this.approachDistance=.15;
+  this.basicGate=1.00;this.switchDistance=.70;this.approachDistance=.0;
   this.approachSettleTime=2.5; // s, Walking hold before normal Furniture entry
   this.approachSettleHeight=.55; // m, world surface height at/above which the target is at Root XY
   this._approachSettleSince=null;this._approachSettlePair=null;
