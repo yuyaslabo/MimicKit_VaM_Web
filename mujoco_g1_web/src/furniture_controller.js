@@ -11,7 +11,8 @@ export class FurnitureController{
   this.scene=scene;this.stage='idle';this.id=null;this.locked=null;this.pair=null;this.exitPair=null;
   this.enterOrigin=null;this.cooldown=new Map();this.walkingOverride=null;
   this.manualTarget=null;this.manualFacing=null;
-  this.near=.90;this.basicGate=.30;this.switchDistance=.50;this.approachDistance=.15;
+  this.near=.90; // Basic-target placement limit only; no TURN proximity gate.
+  this.basicGate=.70;this.switchDistance=.50;this.approachDistance=.15;
   this.turnAngleDeg=30;this.targetClearance=.08;this.headDistance=.45;
   this.rearRootRadius=.60; // XY radius from nearest eligible Root, only without inset
   this.rearRootHalfAngleDeg=25; // either side of the rear heading, independent of TURN
@@ -546,20 +547,19 @@ export class FurnitureController{
     if(this.stage==='pending'&&this.locked!==null&&id!==this.locked)continue;
     const nearest=this.scene.nearestOccupied(id,root),inside=this.scene.lookupWorld(id,root)[1];
     const playerInside=hmdXY?this.scene.lookupWorld(id,hmdXY)[1]:false;
-    // Automatic stall retry can start TURNING even when its exit waypoint
-    // has taken the root beyond the ordinary 0.90m proximity gate.
-    const retryPending=this._stallRetryKey===id&&this.locked===id;
-    const admitted=inside||retryPending||(nearest&&nearest.dist<=this.near&&(playerInside||id===this.locked));
+    // TURN can start as soon as the basic-target gate is met, even if
+    // the remaining distance from the furniture itself exceeds 0.90m.
+    // Keep the 0.90m limit for basic-target generation, not TURN admission.
+    const admitted=inside||(nearest&&(playerInside||id===this.locked));
     // Newton starts a manual locked TURN only once the agent reaches the
     // WHITE/basic target within 0.30m. Actual root intrusion skips this gate.
     // GUI Enter Nearest has no virtual/manual target: it is not a pointing lock.
    const basicReady=(!this.manualTarget || id!==this.locked || !basicXY ||
                      d2(root,basicXY)<=this.basicGate);
    // A valid basic point near a corner must not start TURN while the
-   // actual agent is still beside the high rim. Preserve root intrusion
-   // and the separate fixed-distance stall-retry behavior.
+   // actual agent is still beside the high rim. Preserve root intrusion.
    if(admitted&&(inside||basicReady)&&
-       (inside||retryPending||!f.asset.hasHighApproachSurface||
+       (inside||!f.asset.hasHighApproachSurface||
         this.approachEdgeAllowed(id,root,nearest)))candidates.push({id,near:nearest,inside});
    }
    candidates.sort((a,b)=>Number(b.inside)-Number(a.inside)||(a.near?.dist??1e9)-(b.near?.dist??1e9));
@@ -696,11 +696,27 @@ export class FurnitureController{
     this.reset();
     if(transfer){
      this.locked=transfer.id;this.manualTarget=transfer.target;this.manualFacing=transfer.facing;
-     this.stage='pending';this.cooldown.delete(transfer.id);
+     this.cooldown.delete(transfer.id);
      if(transfer.retry){
-      this._stallRetryKey=transfer.id; // bypass 0.90m proximity on one retry
-      console.log(`[Furniture] STALL RETRY atom=${old}; EXIT COMPLETE -> immediate REAPPROACH`);
-     }else console.log(`[Furniture] atom=${old} EXIT COMPLETE -> ENTRY LOCK atom=${transfer.id}`);
+      // Once the existing retreat-completion conditions are satisfied,
+      // resume the same furniture directly, with a freshly selected pair.
+      // No Walking/Recovery frame, TURN, APPROACH or entry gates.
+      const pair=this.selectPair(transfer.id,root,heading);
+      if(!pair){
+       this.reset();
+       console.warn(`[Furniture] STALL RETRY atom=${old}; no valid furniture pair after exit`);
+       return false;
+      }
+      this.id=transfer.id;this.pair=pair;this.stage='active';
+      this.manualTarget=null;this.manualFacing=null;
+      this.approachInfo.phase=this.stage;this.approachInfo.atom=this.id;
+      this.approachInfo.nearestDistance=this.scene.nearestOccupied(this.id,root)?.dist??null;
+      console.log(`[Furniture] STALL RETRY atom=${old}; EXIT COMPLETE -> direct FURNITURE ACTIVE`);
+      return true;
+     }else {
+      this.stage='pending';
+      console.log(`[Furniture] atom=${old} EXIT COMPLETE -> ENTRY LOCK atom=${transfer.id}`);
+     }
     }else console.log(`[Furniture] atom=${old} EXIT COMPLETE (XY clearance=${completionClearance.toFixed(3)}m); return to walking/recovery`);
     return false;
    }
