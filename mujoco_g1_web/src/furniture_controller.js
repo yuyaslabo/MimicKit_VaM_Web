@@ -17,6 +17,9 @@ export class FurnitureController{
   this.approachSettleHeight=.55; // m, world surface height at/above which the target is at Root XY
   this._approachSettleSince=null;this._approachSettlePair=null;
   this.turnAngleDeg=30;this.targetClearance=.08;this.headDistance=.45;
+  this.approachRaisedHeightDelta=.10; // m, minimum rise above nearby eligible seat
+  this.approachRaisedHeightTolerance=.05; // m, connected top height band
+  this.approachRaisedInset=.075; // m, preferred inset only on the raised surface
   this.rearRootRadius=.60; // XY radius from nearest eligible Root, only without inset
   this.rearRootHalfAngleDeg=25; // either side of the rear heading, independent of TURN
   this.minElev=60;this.maxElev=85;this.exitDistance=.60;this.exitClearance=.10;this.ordinaryExitClearance=.10;this.ordinaryExitTargetClearance=.30;this.exitHighStep=.15;
@@ -133,7 +136,8 @@ export class FurnitureController{
   if(!occupied||edgeHeight>max+1e-6)return false;
   const local=this.scene.localXY(f,target);
   let dest=null,best=Infinity;
-  for(const r of a.roots){
+  const roots=this._raisedApproachPool(id,target,closest)??a.roots;
+  for(const r of roots){
    const dx=r[0]-local[0],dy=r[1]-local[1],sq=dx*dx+dy*dy;
    if(sq<best){best=sq;dest=r;}
   }
@@ -206,9 +210,19 @@ export class FurnitureController{
  // Newton _away_direction: nearest eligible root in the prevalidated pool,
  // not the closest COLLISION cell. This distinction matters for tall or
  // irregular furniture where the approach should prefer a climbable area.
- awayDirection(id,root){
+ _raisedApproachPool(id,root,near=null){
+  const f=this.scene.get(id);if(!f)return null;
+  const local=this.scene.localXY(f,root);
+  // Only normal approaches from outside, never repositioning inside a seat.
+  if(f.asset.lookup(local)[1])return null;
+  const edge=near??this.scene.nearestOccupied(id,root);
+  if(!edge)return null;
+  return f.asset.raisedApproachRoots(edge.local,this.approachRaisedHeightDelta,
+   this.approachRaisedHeightTolerance,this.approachRaisedInset);
+ }
+ awayDirection(id,root,near=null){
   const f=this.scene.get(id);if(!f)return [1,0];
-  const local=this.scene.localXY(f,root),roots=f.asset.roots;
+  const local=this.scene.localXY(f,root),roots=this._raisedApproachPool(id,root,near)??f.asset.roots;
   let closest=null,sq=Infinity;
   for(const r of roots){
    const dx=r[0]-local[0],dy=r[1]-local[1],v=dx*dx+dy*dy;
@@ -254,7 +268,11 @@ export class FurnitureController{
  // Root/head pair stored in furniture-local coordinates to follow the furniture pose.
  selectPair(id,root,heading,exactMax=false,nearestRootOnly=false){
   const f=this.scene.get(id);if(!f)return null;
-  const local=this.scene.localXY(f,root),pool=f.asset.roots;
+  const local=this.scene.localXY(f,root);
+  // Only new approaches: explicit right-hand Root/Head refreshes keep the
+  // old candidate selection. No global inset or ordinary seat change.
+  const raisedPool=!exactMax&&!nearestRootOnly?this._raisedApproachPool(id,root):null;
+  const pool=raisedPool??f.asset.roots;
   if(!pool.length)return null;
   const rearWorld=[-Math.cos(heading),-Math.sin(heading),0];
   const localRear=quatRotate(quatConj(f.q),rearWorld),base=Math.atan2(localRear[1],localRear[0]);
@@ -289,8 +307,10 @@ export class FurnitureController{
    return best?.r??entry;
   };
   const fixedRoot=nearestRootOnly || f.asset.rootInsetUsed===0;
-  const candidates=nearestRootOnly ? [nearestRoot()]
-    : f.asset.rootInsetUsed===0 ? [deepestRear(nearestRoot())] : pool;
+  // The dedicated pool is on the same raised top. Do not apply the global
+  // deepest-rear search (which could cross onto the lower seat).
+  const candidates=raisedPool??(nearestRootOnly ? [nearestRoot()]
+    : f.asset.rootInsetUsed===0 ? [deepestRear(nearestRoot())] : pool);
   // Head-ray clearance must not move an explicitly selected Root.
   let best=null,bestCost=Infinity;
   // The offline showcase explores the full 0..90-degree elevation range
@@ -328,7 +348,7 @@ export class FurnitureController{
    }
   }
   if(!best){
-   const r=fixedRoot?candidates[0]:nearestRoot();
+   const r=!raisedPool&&fixedRoot?candidates[0]:nearestRoot();
    const end=[r[0],r[1],r[2]+this.headDistance];
    best=[r.slice(),end];
   }
@@ -596,7 +616,7 @@ export class FurnitureController{
     this._stallRetryKey=null;this.manualTarget=null;this.manualFacing=null;this.walkingOverride=null;
     console.log(`[Furniture] atom=${this.id} enter reason=root_inside (skip TURNING)`);
    }else{
-   const away=this.awayDirection(this.id,root);
+   const away=this.awayDirection(this.id,root,near);
    const diff=Math.acos(Math.max(-1,Math.min(1,Math.cos(heading)*away[0]+Math.sin(heading)*away[1])))*180/Math.PI;
    this.approachInfo.nearestDistance=near.dist;
    this.approachInfo.turnErrorDeg=diff;

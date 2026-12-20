@@ -64,7 +64,11 @@ export class FurnitureAsset{
  buildRootPool(minHeight=0.10,maxHeight=0.90,inset=0.30,clearance=0.14){
   // Entry edge checks share the exact same height limit and local bottom
   // reference as the Root target pool. Rebuild cached edges if it changes.
+  this.rootSurfaceMinHeight=minHeight;
   this.rootSurfaceMaxHeight=maxHeight;
+  this.rootSurfaceClearance=clearance;
+  this.rootInsetDistance=inset;
+  this._raisedApproachCache=null;
   this.hasHighApproachSurface=this.heights.some(h=>h>maxHeight+1e-6);
   this._lowApproachEdges=null;
   const eligible=this.surface.filter(v=>v[2]>=minHeight-1e-6&&v[2]<=maxHeight+1e-6);
@@ -83,6 +87,83 @@ export class FurnitureAsset{
   const roots=insetRoots.length?insetRoots:eligible;
   this.roots=roots.map(([x,y,z])=>[x,y,z+clearance]);
   return this.roots.length;
+ }
+ // Keep normal roots unchanged. Lazily cache an alternative pool only for
+ // the connected, eligible top surface reached from the approach side.
+ // Nearby lower eligible surfaces distinguish a raised rim from a flat bed.
+ raisedApproachRoots(edgeLocal,rise=.10,tolerance=.05,relaxedInset=.075){
+  const {nx,ny,resolution:res,origin,heights,occupied}=this;
+  const ix=Math.round((edgeLocal[0]-origin[0])/res),iy=Math.round((edgeLocal[1]-origin[1])/res);
+  const inside=(x,y)=>x>=0&&x<nx&&y>=0&&y<ny;
+  if(!inside(ix,iy))return null;
+  const seed=iy*nx+ix;
+  const eligible=i=>!!occupied[i]&&heights[i]>=this.rootSurfaceMinHeight-1e-6&&heights[i]<=this.rootSurfaceMaxHeight+1e-6;
+  if(!eligible(seed))return null;
+  const key=[rise,tolerance,relaxedInset].join('/');
+  let cache=this._raisedApproachCache;
+  if(!cache||cache.key!==key){
+   cache={key,labels:new Int32Array(nx*ny),pools:[null]};
+   this._raisedApproachCache=cache;
+  }
+  const labels=cache.labels;
+  if(labels[seed])return cache.pools[labels[seed]];
+  const label=cache.pools.length,level=heights[seed],members=[seed];
+  const dirs=[[1,0],[-1,0],[0,1],[0,-1]];
+  labels[seed]=label;cache.pools.push(null);
+  const sameLevel=i=>eligible(i)&&Math.abs(heights[i]-level)<=tolerance+1e-6;
+  for(let k=0;k<members.length;k++){
+   const i=members[k],x=i%nx,y=Math.floor(i/nx);
+   for(const [dx,dy] of dirs){
+    const xx=x+dx,yy=y+dy,j=yy*nx+xx;
+    if(inside(xx,yy)&&!labels[j]&&sameLevel(j)){
+     labels[j]=label;members.push(j);
+    }
+   }
+  }
+  // A lower seat can be separated from the rim by a small horizontal gap.
+  // Never classify an ordinary flat furniture solely by its absolute height.
+  const gapSteps=Math.max(1,Math.ceil(.30/res));
+  let raised=false;
+  for(const i of members){
+   const x=i%nx,y=Math.floor(i/nx);
+   for(const [dx,dy] of dirs){
+    for(let k=1;k<=gapSteps;k++){
+     const xx=x+dx*k,yy=y+dy*k,j=yy*nx+xx;
+     if(!inside(xx,yy)||labels[j]===label)break;
+     if(!occupied[j])continue;
+     if(eligible(j)&&level-heights[j]>=rise-1e-6)raised=true;
+     break;
+    }
+    if(raised)break;
+   }
+   if(raised)break;
+  }
+  if(!raised)return null;
+  // Try the ordinary inset WITHIN this height component first. Then relax
+  // to 7.5cm (or smaller as needed), never stepping onto a different level.
+  const normal=Math.max(0,Math.ceil(this.rootInsetDistance/res-1e-6));
+  const relaxed=Math.max(0,Math.ceil(relaxedInset/res-1e-6));
+  const margins=[...new Set([normal,...Array.from({length:relaxed+1},(_,i)=>relaxed-i)])].sort((a,b)=>b-a);
+  const hasInset=(i,n)=>{
+   const x=i%nx,y=Math.floor(i/nx);
+   for(const [dx,dy] of dirs)for(let k=1;k<=n;k++){
+    const xx=x+dx*k,yy=y+dy*k;
+    if(!inside(xx,yy)||labels[yy*nx+xx]!==label)return false;
+   }
+   return true;
+  };
+  const sampled=this.surface.filter(v=>labels[v[4]*nx+v[3]]===label).map(v=>v[4]*nx+v[3]);
+  for(const margin of margins){
+   let candidates=sampled.filter(i=>hasInset(i,margin));
+   // A narrow rim may fall between the ordinary sparse surface samples.
+   if(!candidates.length)candidates=members.filter(i=>hasInset(i,margin));
+   if(candidates.length){
+    const pool=candidates.map(i=>[origin[0]+i%nx*res,origin[1]+Math.floor(i/nx)*res,heights[i]+this.rootSurfaceClearance]);
+    cache.pools[label]=pool;
+    return pool;
+   }
+  }
+  return null;
  }
  // Cache low exterior boundary cells with their outward local normals.
  // Only needed when the ordinary pointed approach cannot find a low edge.
