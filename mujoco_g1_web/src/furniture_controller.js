@@ -12,7 +12,7 @@ export class FurnitureController{
   this.enterOrigin=null;this.cooldown=new Map();this.walkingOverride=null;
   this.manualTarget=null;this.manualFacing=null;
   this.near=.90; // Basic-target placement limit only; no TURN proximity gate.
-  this.basicGate=.70;this.switchDistance=.50;this.approachDistance=.15;
+  this.basicGate=1.00;this.switchDistance=.70;this.approachDistance=.15;
   this.turnAngleDeg=30;this.targetClearance=.08;this.headDistance=.45;
   this.rearRootRadius=.60; // XY radius from nearest eligible Root, only without inset
   this.rearRootHalfAngleDeg=25; // either side of the rear heading, independent of TURN
