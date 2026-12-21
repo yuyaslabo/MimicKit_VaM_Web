@@ -11,7 +11,7 @@ export class FurnitureController{
   this.scene=scene;this.stage='idle';this.id=null;this.locked=null;this.pair=null;this.exitPair=null;
   this.enterOrigin=null;this.cooldown=new Map();this.walkingOverride=null;
   this.manualTarget=null;this.manualFacing=null;
-  this.near=.90; // Automatic player-inside entry and basic-target placement; no explicit-lock TURN proximity gate.
+  this.near=.90; // Basic-target placement limit only; no TURN proximity gate.
   this.basicGate=1.00;this.switchDistance=.70;this.approachDistance=.0;
   this.approachSettleTime=2.5; // s, Walking hold before normal Furniture entry
   this.approachSettleHeight=.55; // m, world surface height at/above which SETTLE uses the high gap
@@ -553,7 +553,9 @@ export class FurnitureController{
   console.log(`[Furniture] atom=${id} enter reason=root_inside (skip TURNING)`);
   return true;
  }
- update(root,heading,now,hmdXY=null,canTurn=true,basicXY=null){
+ // Retain the positional HMD argument for caller compatibility; it no longer
+ // triggers furniture entry. Player following stays in Walking.
+ update(root,heading,now,_hmdXY=null,canTurn=true,basicXY=null){
   this.walkingOverride=null;this.lastRoot=root;this.lastHeading=heading;
   this.approachInfo={phase:this.stage,atom:this.locked??this.id,basicDistance:basicXY?d2(root,basicXY):null,
    nearestDistance:null,turnErrorDeg:null,active:false,localPosition:null,localFacing:null,worldTarget:null,worldFacing:null};
@@ -572,13 +574,10 @@ export class FurnitureController{
     if(!f||!f.asset.roots.length||this.cooldown.has(id))continue;
     if(this.stage==='pending'&&this.locked!==null&&id!==this.locked)continue;
     const nearest=this.scene.nearestOccupied(id,root),inside=this.scene.lookupWorld(id,root)[1];
-    const playerInside=hmdXY?this.scene.lookupWorld(id,hmdXY)[1]:false;
-    // A manual/demo lock can start TURN at its basic-target gate without
-    // the old 0.90m furniture-distance restriction. Automatic HMD entry
-    // still requires BOTH the player inside this same furniture and the
-    // agent near its occupied footprint. Actual root intrusion bypasses both.
-    const admitted=inside||(nearest&&(id===this.locked||
-      (playerInside&&nearest.dist<=this.near)));
+    // Only explicit selections (manual/demo) can start TURN from outside
+    // furniture. The player's footprint never requests automatic approach.
+    // Actual agent root intrusion still enters Furniture independently.
+    const admitted=inside||(nearest&&id===this.locked);
     // Newton starts a manual locked TURN only once the agent reaches the
     // WHITE/basic target within basicGate (1.00m by default). Actual root intrusion skips this gate.
     // GUI Enter Nearest has no virtual/manual target: it is not a pointing lock.
