@@ -32,15 +32,15 @@ export class FurnitureController{
   // Keep the initial exit target and the separate stall-retry exit unchanged.
   this.exitStallTime=0.5;       // Stall detection time (s)
   this.exitExtensionSpeed=0.3;  // Target extension speed (m/s)
-  this.stallTime=1.0;
+  this.stallTime=0.5;
   this._exitExtension=null;
   // Newton furniture_stall_retry_*; shorten the Web-only retry exit to avoid excessive travel.
   this.stallZMotion=.03;this.stallRootMotion=.03;
   // Automatic stall retry only. All distances are in metres (XY).
-  this.stallRetryExitDistance=.90;    // Minimum distance from Root to retreat target
-  this.stallRetryTargetClearance=.90; // Target clearance from the selected furniture
-  this.stallRetryExitClearance=.40;   // Root clearance to finish, also avoids other furniture
-  this.stallRetryEscapeStep=.40;      // Required progress along the retreat direction
+  this.stallRetryExitDistance=.80;    // Minimum distance from Root to retreat target
+  this.stallRetryTargetClearance=.80; // Target clearance from the selected furniture
+  this.stallRetryExitClearance=.30;   // Root clearance to finish, also avoids other furniture
+  this.stallRetryEscapeStep=.30;      // Required progress along the retreat direction
   this._stallRetryKey=null;this._stallExit=false;this._stallExitStart=null;this._stallExitDir=null;
   this._exitWindow=null;this._activeWindow=null;this._refreshAt=0;this.lastRoot=null;this.lastHeading=0;
   this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,
