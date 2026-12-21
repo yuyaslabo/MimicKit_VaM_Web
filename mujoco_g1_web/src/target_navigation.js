@@ -507,7 +507,8 @@ export class SafeTargetPlanner{
     path.reverse();
     if(path.length<2||dist(path[0],center)>1e-6)return null;
     const direction=sub(want,center),first=path[1],side=Math.sign(cross(direction,sub(first,center)));
-    return {path:path.map(p=>p.slice()),side,cost:g[i],want:want.slice(),index:1};
+    return {path:path.map(p=>p.slice()),side,cost:g[i],want:want.slice(),index:1,
+      horizonLimited:distance>this.rescueGraphRadius};
    }
    closed[i]=1;
    for(let j=1;j<length;j++){
@@ -607,7 +608,8 @@ export class SafeTargetPlanner{
   }
   if(path.length<2)return null;
   const side=Math.sign(cross(sub(want,center),sub(path[1],center)));
-  return {path,side,cost:g[reached]+dist(point(reached),goal),want:want.slice(),index:1};
+  return {path,side,cost:g[reached]+dist(point(reached),goal),want:want.slice(),index:1,
+    horizonLimited:distance>radius};
  }
  // A temporary lookahead beyond an INTERMEDIATE A* vertex. Never mutate
  // the vertex itself or extend the last destination. Prefer the incoming
@@ -763,7 +765,17 @@ export class SafeTargetPlanner{
   r.active=true;
   const cache=this.routeCache;
   const changed=!!cache?.want&&dist(cache.want,want)>=this.goalChange;
-  const waypoint=cache?.path&&!changed&&this.rescuePathValid(cache,player,fullPathObs)?
+  // A clear path to the 6 m graph / 2.5 m grid horizon can still end on
+  // this side of the last obstacle. Replan from the current root before
+  // Walking settles there. Never extend the endpoint through the obstacle.
+  // Also retire a displaced endpoint once the actual goal is usable again.
+  // Keep an intentional stand-off if the actual goal is still occupied.
+  const end=cache?.path?.at(-1);
+  const reachedLocalEnd=end&&dist(center,end)<=this.rescueMinReach+1e-8&&dist(end,want)>1e-6&&
+    (cache.horizonLimited||(allFree(want,fullPathObs,this.clearance)&&
+                           playerFree(want,player,this.playerRadius)));
+  const reusable=!changed&&!reachedLocalEnd;
+  const waypoint=cache?.path&&reusable&&this.rescuePathValid(cache,player,fullPathObs)?
     this.rescueWaypoint(cache,center,player,fullPathObs):null;
   if(waypoint){
    // Keep a single side and its waypoints while the original route is safe;
@@ -773,7 +785,7 @@ export class SafeTargetPlanner{
    cache.point=cache.virtualCorner?null:waypoint;
    return {point:waypoint,mode:cache.mode??'RESCUE A*',virtualCorner:cache.virtualCorner};
   }
-  const cachedValid=!changed&&!!(cache?.point&&
+  const cachedValid=reusable&&!!(cache?.point&&
     dist(cache.point,center)>.30&&dist(cache.point,center)<=this.radius+1e-6&&
     playerFree(cache.point,player,this.playerRadius)&&
     allFree(cache.point,fullPathObs,this.clearance)&&
