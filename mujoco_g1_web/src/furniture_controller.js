@@ -14,7 +14,8 @@ export class FurnitureController{
   this.near=.90; // Basic-target placement limit only; no TURN proximity gate.
   this.basicGate=1.00;this.switchDistance=.70;this.approachDistance=.0;
   this.approachSettleTime=2.5; // s, Walking hold before normal Furniture entry
-  this.approachSettleHeight=.55; // m, world surface height at/above which the target is at Root XY
+  this.approachSettleHeight=.55; // m, world surface height at/above which SETTLE uses the high gap
+  this.approachSettleHighDistance=.50; // m, approach gap for high surfaces during SETTLE
   this._approachSettleSince=null;this._approachSettlePair=null;
   this.turnAngleDeg=30;this.targetClearance=.08;this.headDistance=.45;
   this.approachRaisedHeightDelta=.10; // m, minimum rise above nearby eligible seat
@@ -637,8 +638,13 @@ export class FurnitureController{
     this.setWalkingCommand(root,heading,displacement,away);
    }else {
     const into=norm2([near.world[0]-root[0],near.world[1]-root[1]]);
-    const step=Math.max(0,near.dist-this.approachDistance);
-    const displacement=[step*into[0],step*into[1]];
+    const approachDisplacement=(distance,allowRetreat=false)=>{
+     // High SETTLE can move away when inside its desired gap.
+     // Ordinary APPROACH and low SETTLE keep the original non-negative step.
+     const step=allowRetreat?near.dist-distance:Math.max(0,near.dist-distance);
+     return [step*into[0],step*into[1]];
+    };
+    const displacement=approachDisplacement(this.approachDistance);
     if(near.dist<=this.switchDistance){
      // Preselect and retain the actual Root/head pair for this attempt:
      // use the height of its supporting surface, not the nearest rim, the
@@ -654,18 +660,23 @@ export class FurnitureController{
      const surfaceHeight=occupied?localH+f.pose.pos[2]+f.asset.bottom:NaN;
      // Float32 height-map tolerance includes the exact threshold.
      // If the surface cannot be resolved, default to a stationary target.
-     const atFeet=!Number.isFinite(surfaceHeight)||surfaceHeight>=this.approachSettleHeight-1e-6;
+     const knownHeight=Number.isFinite(surfaceHeight);
+     const highSurface=knownHeight&&surfaceHeight>=this.approachSettleHeight-1e-6;
+     const settleDisplacement=!knownHeight?[0,0]:highSurface?
+       approachDisplacement(this.approachSettleHighDistance,true):displacement;
      if(starting)
-      console.log(`[Furniture] atom=${this.id} SETTLE START distance=${near.dist.toFixed(3)}; surface=${surfaceHeight.toFixed(3)}m target=${atFeet?'FEET':'APPROACH'}; wait ${this.approachSettleTime}s`);
+      console.log(`[Furniture] atom=${this.id} SETTLE START distance=${near.dist.toFixed(3)}; surface=${surfaceHeight.toFixed(3)}m target=${!knownHeight?'FEET':highSurface?'HIGH_APPROACH':'APPROACH'}; wait ${this.approachSettleTime}s`);
      // Count only time in the eligible Walking phase, not Recovery.
      if(!canTurn)this._approachSettleSince=null;
      else if(this._approachSettleSince===null)this._approachSettleSince=now;
-     if(this._approachSettleSince!==null&&now-this._approachSettleSince>=Math.max(0,this.approachSettleTime)*1000){
+     // Require the same facing-error gate as TURN at the moment of entry.
+     // A completed settle timer remains valid while Walking corrects heading.
+     if(this._approachSettleSince!==null&&now-this._approachSettleSince>=Math.max(0,this.approachSettleTime)*1000&&diff<=this.turnAngleDeg){
       this.pair=this._approachSettlePair;this.stage='active';this.walkingOverride=null;
       this._approachSettleSince=null;this._approachSettlePair=null;
       this._stallRetryKey=null;this.manualTarget=null;this.manualFacing=null;
-      console.log(`[Furniture] atom=${this.id} SETTLE COMPLETE distance=${near.dist.toFixed(3)}; furniture policy ON`);
-     }else this.setWalkingCommand(root,heading,atFeet?[0,0]:displacement,away);
+      console.log(`[Furniture] atom=${this.id} SETTLE COMPLETE distance=${near.dist.toFixed(3)} error_deg=${diff.toFixed(1)}; furniture policy ON`);
+     }else this.setWalkingCommand(root,heading,settleDisplacement,away);
     }else{
      // Drift outside switchDistance: approach again, then start a fresh hold.
      if(this.stage==='settle')console.log(`[Furniture] atom=${this.id} SETTLE CANCELLED; APPROACH RESUME`);
