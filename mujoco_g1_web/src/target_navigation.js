@@ -139,7 +139,7 @@ export class SafeTargetPlanner{
   this.safe=[0,0];this.mode='DIRECT';this.obstacleCount=0;
   this.reset();
  }
- reset(){this.rescue=null;this.routeCache=null;this.routeSide=0;this.rescueFallback=null;this.rescueGridAttempt=null;this.lastStamp=null;this.hasSafe=false;this.prevFrozen=null;this.lastMode='';this.cachedObstacles=[];this.cacheAt=-Infinity;}
+ reset(){this.rescue=null;this.routeCache=null;this.routeSide=0;this.rescueFallback=null;this.rescueGridAttempt=null;this.lastStamp=null;this.hasSafe=false;this.prevFrozen=null;this.lastMode='';this.cachedObstacles=[];this.cacheAt=-Infinity;this.virtualCornerTarget=false;}
  modeSet(value){this.mode=value;
   if(value!==this.lastMode){if(['RESCUE A*','RESCUE A* NARROW','RESCUE GRID A*','RESCUE FALLBACK','CLEARANCE ESCAPE','ROOT FALLBACK'].includes(value))
    console.info(`[SafeTarget] ${value}`);this.lastMode=value;}
@@ -653,12 +653,47 @@ export class SafeTargetPlanner{
   }
   return best;
  }
+ // Last-resort virtual target on the incoming ray: only the portion AFTER
+ // the original, fully clearance-checked vertex may enter furniture.
+ // Do not extend a final destination, an ill-defined ray or HMD exclusion.
+ // Caller must try the next reachable graph node before using this command.
+ rescueVirtualCornerPush(center,vertex,player,obs){
+  const delta=sub(vertex,center),length=norm(delta);
+  const reach=Math.min(this.radius,this.rescueCornerPushReach);
+  if(length<.07||length>this.rescueCornerPushTrigger||reach<=length+.025)return null;
+  if(!playerFree(vertex,player,this.playerRadius)||
+     !allFree(vertex,obs,this.clearance)||
+     !segmentFree(center,vertex,obs,this.clearance))return null;
+  const point=add(center,mul(delta,reach/length));
+  if(!playerFree(point,player,this.playerRadius))return null;
+  if(player&&(dist(center,player)>=this.playerRadius-1e-6?
+      segmentPointDistance2(center,point,player)<this.playerRadius*this.playerRadius-1e-8:
+      dot(sub(point,center),sub(center,player))< -1e-8))return null;
+  // The rear HMD polygon is stored in the same obstacle array as furniture.
+  // Keep it fully protected, even beyond the original vertex.
+  const protectedObs=obs.filter(o=>o.id==='HMD');
+  if(!allFree(point,protectedObs,this.clearance)||
+     !segmentFree(center,point,protectedObs,this.clearance))return null;
+  return point;
+ }
+ // Prefer the existing safe extension, unless it is too short to induce
+ // walking (reuse the existing .45m minimum reach). The only new fallback
+ // is a virtual command beyond a verified intermediate vertex.
+ rescueCornerCommand(center,vertex,next,player,obs){
+  const push=this.rescueCornerPush(center,vertex,next,player,obs);
+  const minReach=Math.min(this.radius,this.rescueCornerPushReach,this.rescueMinReach);
+  if(push&&dist(center,push)>=minReach-1e-8)return {point:push,virtualCorner:false};
+  const virtual=this.rescueVirtualCornerPush(center,vertex,player,obs);
+  if(virtual)return {point:virtual,virtualCorner:true};
+  return push?{point:push,virtualCorner:false}:null;
+ }
  // Move toward the farthest VISIBLE node of the retained A* route. Clip the
  // immediate command to the existing 1.20m policy lookahead, and skip corners
  // as soon as they become unnecessary. A route is never followed through a
  // newly moved collider or the HMD player clearance.
  rescueWaypoint(route,center,player,fullObs){
   if(!route?.path?.length||route.path.length<2)return null;
+  route.virtualCorner=false;
   const first=Math.max(1,Math.min(route.path.length-1,route.index??1));
   const last=route.path.length-1;
   const strictPlayer=route.mode==='RESCUE A* NARROW'||route.mode==='RESCUE GRID A*';
@@ -678,16 +713,16 @@ export class SafeTargetPlanner{
       !travelFree(p))continue;
    route.index=j;
    if(j<last){
-    const push=this.rescueCornerPush(center,target,route.path[j+1],player,fullObs);
-    if(push)return push;
+    const push=this.rescueCornerCommand(center,target,route.path[j+1],player,fullObs);
+    if(push){route.virtualCorner=push.virtualCorner;return push.point;}
    }
    return p;
   }
   // Being inside the corner reach radius does not guarantee visibility of
   // the next vertex. Try the same safe lookahead before discarding the route.
   for(let j=index-1;j>=first;j--){
-   const push=this.rescueCornerPush(center,route.path[j],route.path[j+1],player,fullObs);
-   if(push){route.index=j;return push;}
+   const push=this.rescueCornerCommand(center,route.path[j],route.path[j+1],player,fullObs);
+   if(push){route.index=j;route.virtualCorner=push.virtualCorner;return push.point;}
   }
   return null;
  }
@@ -733,8 +768,10 @@ export class SafeTargetPlanner{
   if(waypoint){
    // Keep a single side and its waypoints while the original route is safe;
    // this avoids left/right oscillation on each 30Hz control tick.
-   cache.point=waypoint;
-   return {point:waypoint,mode:cache.mode??'RESCUE A*'};
+   // Never cache a virtual target as a standalone valid graph waypoint:
+   // re-derive it each tick from the current reachable intermediate node.
+   cache.point=cache.virtualCorner?null:waypoint;
+   return {point:waypoint,mode:cache.mode??'RESCUE A*',virtualCorner:cache.virtualCorner};
   }
   const cachedValid=!changed&&!!(cache?.point&&
     dist(cache.point,center)>.30&&dist(cache.point,center)<=this.radius+1e-6&&
@@ -756,9 +793,9 @@ export class SafeTargetPlanner{
    const next=this.rescueWaypoint(selection,center,player,fullPathObs);
    if(!next)return null;
    if(selection.side)this.routeSide=selection.side;
-   this.routeCache={...selection,at:now,root:center.slice(),point:next};
+   this.routeCache={...selection,at:now,root:center.slice(),point:selection.virtualCorner?null:next};
    this.rescueGridAttempt=null;
-   return {point:next,mode};
+   return {point:next,mode,virtualCorner:selection.virtualCorner};
   };
   let result=accept(this.visibilityRoute(center,want,player,fullPathObs),'RESCUE A*');
   if(!result&&allFree(center,fullPathObs,this.clearance)){
@@ -826,7 +863,8 @@ export class SafeTargetPlanner{
   }
   this.obstacleCount=relevant.length;
   this.latestRelevant=relevant;
-  let raw=clipped,context=relevant,avoidance=false,limit=this.radius,mode='DIRECT';
+  const wasVirtual=this.virtualCornerTarget;
+  let raw=clipped,context=relevant,avoidance=false,limit=this.radius,mode='DIRECT',virtualCorner=false;
   // Give an actually clear, full straight path priority over any cached
   // corner/wall route. This also prevents stale Rescue state making the agent
   // detour when the furniture or user target has moved out of the path.
@@ -874,7 +912,7 @@ export class SafeTargetPlanner{
    // A blocked full goal plus arrival at the last safe target requests A*
    // immediately. Otherwise retain the original movement/time stall trigger.
    const rescue=this.rescueTry(center,goal,physicalPlayer,relevant,now,heightRelevant,arrivedAtSafe);
-   if(rescue){raw=rescue.point;mode=rescue.mode;this.rescueFallback=null;}
+   if(rescue){raw=rescue.point;mode=rescue.mode;virtualCorner=!!rescue.virtualCorner;this.rescueFallback=null;}
    else if(this.rescue?.active&&this.routeCache&&!this.routeCache.path&&
           (this.rescueFallback?.point||dist(raw,center)<this.rescueMinReach)){
     // Do not replace a usable regular target just because a graph failed.
@@ -906,14 +944,18 @@ export class SafeTargetPlanner{
   // explicit full-LOS recovery: the new direct waypoint is already validated.
   const directRecovered=rescuedBefore&&fullDirectClear&&mode==='DIRECT';
   let result;
-  if(rawEscape||directRecovered){this.lastStamp=now;this.hasSafe=true;result=raw;}
+  // The virtual command has an exact incoming-ray geometry: interpolating
+  // it may cut across the protected part of the path or pull it off the ray.
+  // On leaving the exception, do not blend with the prior unsafe point.
+  if(rawEscape||directRecovered||virtualCorner||wasVirtual){this.lastStamp=now;this.hasSafe=true;result=raw;}
   else result=this.smooth(old,raw,center,physicalPlayer,context,avoidance,limit,now);
-  if((mode==='RESCUE A* NARROW'||mode==='RESCUE GRID A*')&&
+  if(!virtualCorner&&(mode==='RESCUE A* NARROW'||mode==='RESCUE GRID A*')&&
      (!segmentFree(center,result,heightRelevant,this.clearance)||
       (physicalPlayer&&(dist(center,physicalPlayer)>=this.playerRadius-1e-6?
        segmentPointDistance2(center,result,physicalPlayer)<this.playerRadius*this.playerRadius-1e-8:
        dot(sub(result,center),sub(center,physicalPlayer))< -1e-8))))
    result=raw;
+  this.virtualCornerTarget=virtualCorner;
   this.safe=result;this.modeSet(mode);return result;
  }
  // Diagnostic/compatibility helper: use the same polygons as the last

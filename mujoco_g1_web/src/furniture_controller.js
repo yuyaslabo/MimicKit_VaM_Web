@@ -32,7 +32,7 @@ export class FurnitureController{
   // Keep the initial exit target and the separate stall-retry exit unchanged.
   this.exitStallTime=0.5;       // Stall detection time (s)
   this.exitExtensionSpeed=0.3;  // Target extension speed (m/s)
-  this.stallTime=0.5;
+  this.stallTime=1.0;
   this._exitExtension=null;
   // Newton furniture_stall_retry_*; shorten the Web-only retry exit to avoid excessive travel.
   this.stallZMotion=.03;this.stallRootMotion=.03;
