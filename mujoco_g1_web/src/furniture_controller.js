@@ -29,16 +29,16 @@ export class FurnitureController{
   this.exitDistance=.60;this.exitClearance=.10;this.ordinaryExitClearance=.10;this.ordinaryExitTargetClearance=.30;this.exitHighStep=.15;
   // Both demos randomize the initial target. Null uses the normal candidates.
   this.demoHeadAngleRange=null;this.demoRandom=Math.random;
-  // Ordinary manual/transfer EXIT: after the configured stall time, extend
+  // For exits started on furniture, after the configured stall time extend
   // both retreat targets continuously at a fixed world-XY speed (m/s).
   this.exitStallTime=0.5;       // Stall detection time (s)
   this.exitExtensionSpeed=0.3;  // Target extension speed (m/s)
-  this._exitExtension=null;
+  this._exitExtension=null;this._exitStartedOutside=false;
   this._exitWindow=null;this._refreshAt=0;this.lastRoot=null;this.lastHeading=0;
   this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,
     active:false,localPosition:null,localFacing:null,worldTarget:null,worldFacing:null};
  }
- reset(){this._approachSettleSince=null;this._approachSettlePair=null;this.stage='idle';this.id=null;this.pair=null;this.exitPair=null;this.locked=null;this.manualTarget=null;this.manualFacing=null;this.walkingOverride=null;this._exitWindow=null;this._exitExtension=null;this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,active:false,localPosition:null,localFacing:null,worldTarget:null,worldFacing:null};}
+ reset(){this._approachSettleSince=null;this._approachSettlePair=null;this.stage='idle';this.id=null;this.pair=null;this.exitPair=null;this.locked=null;this.manualTarget=null;this.manualFacing=null;this.walkingOverride=null;this._exitWindow=null;this._exitExtension=null;this._exitStartedOutside=false;this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,active:false,localPosition:null,localFacing:null,worldTarget:null,worldFacing:null};}
  get active(){return this.stage==='active'||this.stage==='exit';}
  status(){
   if(this.stage==='exit'&&this.locked!==null&&this.locked!==this.id)
@@ -56,7 +56,7 @@ export class FurnitureController{
    const from=this.id;
    this.stage='exit';
    this._exitExtension=null;
-   if(this.lastRoot)this.exitPair=this.findOrdinaryExit(this.lastRoot,this.lastHeading,this.exitDistance);
+   this._setExitTarget(this.lastRoot,this.lastHeading);
    this._exitWindow=null;
    console.log(`[Furniture] ${from===id?'REAPPROACH':'TRANSFER'} atom=${from} -> ${id}; EXITING first`);
   }else {this.id=null;this.pair=null;this.stage='pending';}
@@ -71,7 +71,7 @@ export class FurnitureController{
  }
  requestExit(root,heading){
   if(this.stage==='turn'||this.stage==='approach'||this.stage==='settle'||this.stage==='pending'){this.reset();return true;}
-  if(this.active){this.locked=null;this.manualTarget=null;this.manualFacing=null;this.stage='exit';this._exitExtension=null;this.exitPair=this.findOrdinaryExit(root,heading,this.exitDistance);this._exitWindow=null;return true;}
+  if(this.active){this.locked=null;this.manualTarget=null;this.manualFacing=null;this.stage='exit';this._exitExtension=null;this._setExitTarget(root,heading);this._exitWindow=null;return true;}
   return false;
  }
  requestRefresh(root,heading,nearestRootOnly=false){
@@ -377,31 +377,38 @@ export class FurnitureController{
    return [xy[0],xy[1],z];
   });
  }
- // Newton-style exit planner: prioritize the CURRENT AGENT heading, not
- // the direction away from the furniture's centre. A tall backrest (or other
- // surface >= current support + exitHighStep) blocks the entire ray beyond it.
- // Search forward +/-45 degrees first; only then consider side/rear exits.
- // Root and head are co-located in XY at the chosen safe ground point.
- // Ordinary EXIT: the Root-target search radius stays at 0.60m, but the
- // destination only needs 0.30m of clearance from this furniture footprint.
+ // Keep an outside-start target fixed: extending along the agent's heading
+ // could send it straight back onto the furniture.
+ _setExitTarget(root,heading){
+  this._exitStartedOutside=!!root&&!this.scene.lookupWorld(this.id,root)[1];
+  this.exitPair=root?this.findOrdinaryExit(root,heading):null;
+ }
+ // On furniture, retain the forward cone and minimum travel distance.
+ // Outside, choose the nearest clear XY without a heading preference.
  findOrdinaryExit(root,heading,minDist=this.exitDistance){
   return this.findExit(root,heading,minDist,0,this.ordinaryExitTargetClearance);
  }
  findExit(root,heading,minDist=this.exitDistance,extraClearance=0,targetClearance=this.exitDistance,
           otherClearance=this.exitClearance){
-  const f=this.scene.get(this.id);if(!f||!Number.isFinite(heading))return null;
+  const f=this.scene.get(this.id);if(!f)return null;
   const origin=this.scene.localXY(f,root);
   const [localSurface,onFurniture]=f.asset.lookup(origin);
+  const requiredClearance=targetClearance+extraClearance;
+  const safeDestination=xy=>{
+   if(!this.scene.outsideClearance(this.id,xy,requiredClearance))return false;
+   for(const id of this.scene.active.keys()){
+    if(id!==this.id&&!this.scene.outsideClearance(id,xy,otherClearance))return false;
+   }
+   return true;
+  };
+  if(!onFurniture)return this._nearestOutsideExit(f,root,requiredClearance,safeDestination);
+  if(!Number.isFinite(heading))return null;
   const floorZ=f.pose.pos[2]+f.asset.bottom;
   const surfaceZ=localSurface+floorZ;
-  const supportZ=onFurniture?Math.min(surfaceZ,root[2]):floorZ;
-  // If a fall embeds the root BELOW the current seat surface, treat that
-  // already-overlapping surface as the starting support. Otherwise every
-  // ray would be rejected at distance zero, preventing any escape at all.
-  // Still block newly encountered higher geometry (e.g. the backrest).
-  const highLimit=Math.max(supportZ,onFurniture?surfaceZ:-Infinity)+this.exitHighStep;
+  // Use the existing support even if Root fell below the seat. Higher
+  // geometry (e.g. the backrest) blocks the entire ray beyond it.
+  const highLimit=surfaceZ+this.exitHighStep;
   const minRadius=Math.max(0,minDist);
-  const requiredClearance=targetClearance+extraClearance;
   const step=f.asset.resolution*.5;  // Newton's 0.5-cell ray sampling.
   const makeDirections=offsets=>offsets.map(offset=>{
    const angle=heading+offset;
@@ -414,13 +421,6 @@ export class FurnitureController{
   // -PI ... +PI sampled at 64 directions, priority by angular difference.
   const allOffsets=Array.from({length:64},(_,i)=>-Math.PI+i*Math.PI/32)
    .sort((a,b)=>Math.abs(a)-Math.abs(b));
-  const safeDestination=xy=>{
-   if(!this.scene.outsideClearance(this.id,xy,requiredClearance))return false;
-   for(const id of this.scene.active.keys()){
-    if(id!==this.id&&!this.scene.outsideClearance(id,xy,otherClearance))return false;
-   }
-   return true;
-  };
   for(const offsets of [forwardOffsets,allOffsets]){
    const directions=makeDirections(offsets);
    // Same search order as Newton: near distances first, then directions.
@@ -448,6 +448,70 @@ export class FurnitureController{
      }
     }
    }
+  }
+  return null;
+ }
+ _nearestOutsideExit(f,root,clearance,safeDestination){
+  const nearest=this.scene.nearestOccupied(this.id,root);
+  if(!nearest)return null;
+  const step=f.asset.resolution*.5;
+  // Match outsideClearance's inclusive half-cell margin. A nearer point
+  // cannot clear even the occupied cell closest to the current Root.
+  const gap=Math.max(0,clearance)+step+1e-6;
+  const outward=norm2([root[0]-nearest.world[0],root[1]-nearest.world[1]]);
+  const pair=([x,y])=>[[x,y,.75],[x,y,1.20]];
+  const direct=[nearest.world[0]+gap*outward[0],nearest.world[1]+gap*outward[1]];
+  if(nearest.dist>=gap&&safeDestination(root)){
+   // Already clear: the next update completes EXIT before applying a target.
+   return pair(safeDestination(direct)?direct:root);
+  }
+  // Concave outlines and adjacent furniture can obstruct the nearest normal.
+  // Scan all directions together, stopping each ray at an occupied cell.
+  const obstacles=[];
+  for(const id of this.scene.active.keys()){
+   const obj=this.scene.get(id);
+   if(obj)obstacles.push({obj,start:this.scene.localXY(obj,root)});
+  }
+  const clearPath=xy=>{
+   for(const {obj,start} of obstacles){
+    const end=this.scene.localXY(obj,xy);
+    const n=Math.ceil(d2(start,end)/(obj.asset.resolution*.5));
+    // Allow leaving a second footprint that already overlaps the Root.
+    let inside=obj.asset.lookup(start)[1];
+    for(let i=1;i<n;i++){
+     const t=i/n;
+     const occupied=obj.asset.lookup([start[0]+(end[0]-start[0])*t,start[1]+(end[1]-start[1])*t])[1];
+     if(occupied&&!inside)return false;
+     inside=occupied;
+    }
+   }
+   return true;
+  };
+  if(nearest.dist<gap&&safeDestination(direct)&&clearPath(direct))return pair(direct);
+  const base=Math.atan2(outward[1],outward[0]);
+  const rays=Array.from({length:64},(_,i)=>{
+   const angle=base+i*Math.PI/32,dx=Math.cos(angle),dy=Math.sin(angle);
+   return {at:r=>[root[0]+r*dx,root[1]+r*dy],blocked:false};
+  });
+  const lower=Math.max(0,gap-nearest.dist);
+  let best=null,dist=Infinity;
+  for(let r=lower;r<=8;r+=step){
+   for(const ray of rays){
+    if(ray.blocked||!safeDestination(ray.at(r)))continue;
+    // Refine the first valid ring, then compare actual travel distances.
+    let lo=Math.max(lower,r-step),hi=r;
+    for(let k=0;k<8&&hi-lo>1e-5;k++){
+     const mid=(lo+hi)/2;
+     if(safeDestination(ray.at(mid)))hi=mid;else lo=mid;
+    }
+    if(hi>=dist)continue;
+    const xy=ray.at(hi);
+    if(!clearPath(xy)){ray.blocked=true;continue;}
+    dist=hi;best=xy;
+    if(dist<=lower+1e-8)return pair(best);
+   }
+   if(best)return pair(best);
+   if(rays.every(ray=>ray.blocked))break;
   }
   return null;
  }
@@ -482,7 +546,7 @@ export class FurnitureController{
    // Do not consume the lock on the intended furniture. Its manualTarget
    // and manualFacing are deliberately retained through this exit phase.
    this.stage='exit';
-   this.exitPair=this.findOrdinaryExit(root,heading,this.exitDistance);
+   this._setExitTarget(root,heading);
    console.log(`[Furniture] EXITING incidental atom=${id}; destination=${locked}`);
   }else{
    // Reaching the selected furniture directly skips TURN/APPROACH.
@@ -656,7 +720,7 @@ export class FurnitureController{
     }else console.log(`[Furniture] atom=${old} EXIT COMPLETE (XY clearance=${completionClearance.toFixed(3)}m); return to walking/recovery`);
     return false;
    }
-   if(!this.exitPair)this.exitPair=this.findOrdinaryExit(root,heading);
+   if(!this.exitPair)this._setExitTarget(root,heading);
    if(!this._exitWindow)this._exitWindow={t:elapsed,start:root.slice()};
    const w=this._exitWindow;
    if(this._exitExtension){
@@ -666,7 +730,7 @@ export class FurnitureController{
      this._exitExtension=null;this._exitWindow={t:elapsed,start:root.slice()};
      console.log(`[Furniture] atom=${this.id} exit movement resumed; extension stopped`);
     }else this._advanceExitExtension(root,elapsed);
-   }else if(elapsed-w.t>=this.exitStallTime){
+   }else if(!this._exitStartedOutside&&elapsed-w.t>=this.exitStallTime){
     if(d2(w.start,root)<.03)this._beginExitExtension(root,heading,elapsed);
     this._exitWindow={t:elapsed,start:root.slice()};
    }
