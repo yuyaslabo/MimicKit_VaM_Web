@@ -23,9 +23,9 @@ const policyRouter=new PolicyRouter({action_noise_std:.007});
 // action noise from the GUI baseline (.01 by default) to at most .08.
 // Noise returns to baseline when the root moves/rotates, or the mode ends.
 const stallNoiseFallback=new StallNoiseFallback({
-  stallMs:2000, furnitureExitStallMs:1000, rampMs:5000, cooldownMs:2000,
+  stallMs:1000, furnitureExitStallMs:500, rampMs:3000, cooldownMs:1000,
   positionM:.07, rotationDeg:20, escapePositionM:.12, escapeRotationDeg:30,
-  maxStd:.08
+  maxStd:.10
 });
 const bridge=new BridgeClient();
 let furnitureScene=null, furnitureController=null, furnitureAssets=new Map(), furnitureVisual=[];
