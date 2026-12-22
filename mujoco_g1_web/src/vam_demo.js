@@ -115,7 +115,7 @@ export class VaMFurnitureDemo extends OfflineFurnitureDemo{
   // from its current Furniture policy. enter() transfers via ordinary EXIT.
   if(!this.controller.active)this.controller.reset();
   this.controller.cooldown.clear();
-  this.controller.demoHeadAngleRange=[0,90];
+  this.controller.demoHeadAngleRange=[0,this.controller.maxElev];
   this.controller.demoRandom=this.random;
   this._next(root,now);
   if(this.selected===null)this.onTarget(root.slice(0,2),null);

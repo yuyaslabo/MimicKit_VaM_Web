@@ -20,10 +20,10 @@ let mujoco, model, data, humanoidData = {}, policyMetadata={}, onnxSessions={};
 // Baseline OU action noise. This remains adjustable in the existing GUI.
 const policyRouter=new PolicyRouter({action_noise_std:.007});
 // Recovery and Furniture EXIT only: after a stall, gradually increase OU
-// action noise from the GUI baseline (.01 by default) to at most .08.
+// action noise from the GUI baseline (.007 by default) toward maxStd.
 // Noise returns to baseline when the root moves/rotates, or the mode ends.
 const stallNoiseFallback=new StallNoiseFallback({
-  stallMs:1000, furnitureExitStallMs:500, rampMs:3000, cooldownMs:1000,
+  stallMs:1500, furnitureExitStallMs:500, rampMs:3000, cooldownMs:1000,
   positionM:.07, rotationDeg:20, escapePositionM:.12, escapeRotationDeg:30,
   maxStd:.10
 });

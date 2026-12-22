@@ -24,9 +24,10 @@ export class FurnitureController{
   this.approachRaisedInset=.075; // m, preferred inset only on the raised surface
   this.rearRootRadius=.60; // XY radius from nearest eligible Root, only without inset
   this.rearRootHalfAngleDeg=25; // either side of the rear heading, independent of TURN
-  this.minElev=60;this.maxElev=85;this.exitDistance=.60;this.exitClearance=.10;this.ordinaryExitClearance=.10;this.ordinaryExitTargetClearance=.30;this.exitHighStep=.15;
-  // Offline demo only: permit randomized initial furniture head targets from
-  // 0 to 90 degrees. Null retains the normal 60/72.5/85 degree candidates.
+  // Root -> Head: 0 degrees reclined, 90 upright, 105 leaning forward 15.
+  this.minElev=60;this.maxElev=105;
+  this.exitDistance=.60;this.exitClearance=.10;this.ordinaryExitClearance=.10;this.ordinaryExitTargetClearance=.30;this.exitHighStep=.15;
+  // Both demos randomize the initial target. Null uses the normal candidates.
   this.demoHeadAngleRange=null;this.demoRandom=Math.random;
   // Ordinary manual/transfer EXIT: after the configured stall time, extend
   // both retreat targets continuously at a fixed world-XY speed (m/s).
@@ -315,10 +316,8 @@ export class FurnitureController{
     : f.asset.rootInsetUsed===0 ? [deepestRear(nearestRoot())] : pool);
   // Head-ray clearance must not move an explicitly selected Root.
   let best=null,bestCost=Infinity;
-  // The offline showcase explores the full 0..90-degree elevation range
-  // when FIRST choosing the furniture head target. A blocked ray is skipped
-  // by the existing geometry clearance test below. Explicit max-elevation
-  // refresh and normal connected operation retain their original behavior.
+  // Above 90 degrees cos(el) reverses the rear ray toward the agent's front.
+  // Keep the same clearance check for both directions.
   let angles;
   if(exactMax)angles=[this.maxElev];
   else if(this.demoHeadAngleRange){
@@ -356,7 +355,8 @@ export class FurnitureController{
   }
   if(this.demoHeadAngleRange&&!exactMax&&best){
    const h=[best[1][0]-best[0][0],best[1][1]-best[0][1],best[1][2]-best[0][2]];
-   const deg=Math.atan2(h[2],Math.hypot(h[0],h[1]))*180/Math.PI;
+   const forward=h[0]*localRear[0]+h[1]*localRear[1]<0;
+   const deg=Math.atan2(h[2],(forward?-1:1)*Math.hypot(h[0],h[1]))*180/Math.PI;
    console.log(`[Demo] Furniture head elevation=${deg.toFixed(1)} deg atom=${id}`);
   }
   return best;
@@ -788,14 +788,25 @@ export class FurnitureController{
   let best=null,cost=Infinity;
   // Root can be refreshed by any valid CP contact, but the head's elevation
   // must stay unchanged unless the force came from head/rArm/lArm CP.
-  // When allowed, permit BOTH rising and lying directions (0..90 degrees).
+  // Contact azimuth already points toward the measured head. A 105-degree
+  // rear-based target is 75 degrees above that forward horizontal ray.
+  const front=quatRotate(quatConj(f.q),[Math.cos(heading),Math.sin(heading),0]);
+  const oldForward=oldv[0]*front[0]+oldv[1]*front[1]>1e-8;
+  const frontMin=(180-Math.max(90,this.maxElev))*Math.PI/180;
   const elevations=allowHeadAngle
     ? [oldElev,...Array.from({length:16},(_,i)=>i*Math.PI/30)]
     : [oldElev];
+  const forwardElevations=allowHeadAngle
+    ? [...elevations.filter(el=>el>=frontMin-1e-8),frontMin] : elevations;
   const nearby=f.asset.roots.filter(r=>d2(r,targetLocal)<.35).sort((a,b)=>d2(a,targetLocal)-d2(b,targetLocal)).slice(0,128);
   for(const r of nearby){
-   const az=Math.atan2(headLocal[1]-r[1],headLocal[0]-r[0]);
-   for(const el of elevations){
+   const dx=headLocal[0]-r[0],dy=headLocal[1]-r[1];
+   const measuredAz=Math.hypot(dx,dy)>1e-8?Math.atan2(dy,dx):Math.atan2(-front[1],-front[0]);
+   const forward=Math.cos(measuredAz)*front[0]+Math.sin(measuredAz)*front[1]>1e-8;
+   // A Root-only contact must not flip a reclined target into a forward lean.
+   const az=!allowHeadAngle&&forward!==oldForward?
+     Math.atan2(oldv[1],oldv[0]):measuredAz;
+   for(const el of (forward?forwardElevations:elevations)){
     const end=[r[0]+this.headDistance*Math.cos(el)*Math.cos(az),r[1]+this.headDistance*Math.cos(el)*Math.sin(az),r[2]+this.headDistance*Math.sin(el)];
     const score=(Math.hypot(r[0]-targetLocal[0],r[1]-targetLocal[1],r[2]-(root[2]-f.pose.pos[2]-f.asset.bottom))+
                  Math.hypot(end[0]-headLocal[0],end[1]-headLocal[1],end[2]-currentHeadZ))*.5;

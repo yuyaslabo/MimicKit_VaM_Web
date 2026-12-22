@@ -168,9 +168,8 @@ export class OfflineFurnitureDemo {
   this.active=true;this.policyStartedAt=null;this.selected=null;this._lastSelected=null;
   this.remaining='—';this.phase='Placing';
   this.controller.reset();this.controller.cooldown.clear();
-  // Demo-only initial furniture head target elevation: random 0..90 deg.
-  // Do not change refresh (exactMax) or live Bridge behavior.
-  this.controller.demoHeadAngleRange=[0,90];
+  // Random initial elevation from reclining through the forward limit.
+  this.controller.demoHeadAngleRange=[0,this.controller.maxElev];
   this.controller.demoRandom=this.random;
   const poses=this._layout(root);
   this.scene.setPoses(poses);this.placed=poses.size;
