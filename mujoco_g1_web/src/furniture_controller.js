@@ -361,65 +361,23 @@ export class FurnitureController{
   }
   return best;
  }
- // Validate the whole small movement of the target, not only its end
- // point. The destination retains the ordinary exit planner's clearances.
- _exitExtensionSegmentSafe(from,to){
-  const count=Math.max(1,Math.ceil(d2(from,to)/.025));
-  const active=[...this.scene.active.keys()];
-  for(let i=1;i<=count;i++){
-   const u=i/count,xy=[from[0]+(to[0]-from[0])*u,from[1]+(to[1]-from[1])*u];
-   for(const id of active){
-    const clearance=id===this.id?this.ordinaryExitTargetClearance:this.exitClearance;
-    if(!this.scene.outsideClearance(id,xy,clearance))return false;
-   }
-  }
-  return true;
+ // Only the virtual targets move. Capture the agent's forward direction
+ // once per stall so changes in heading do not bend the extension.
+ _beginExitExtension(root,heading,elapsed){
+  if(!this.exitPair||!(this.exitExtensionSpeed>0)||!Number.isFinite(heading))return;
+  this._exitExtension={start:root.slice(),lastAt:elapsed,dir:[Math.cos(heading),Math.sin(heading)]};
+  console.log(`[Furniture] atom=${this.id} exit stalled; forward target extension ${this.exitExtensionSpeed.toFixed(2)}m/s`);
  }
- _beginExitExtension(root,elapsed){
-  if(!this.exitPair||!(this.exitExtensionSpeed>0))return;
-  const xy=this.exitPair[0];
-  this._exitExtension={start:root.slice(),lastAt:elapsed,
-   dir:norm2([xy[0]-root[0],xy[1]-root[1]]),retryAt:elapsed,blocked:false};
-  console.log(`[Furniture] atom=${this.id} exit stalled; continuous target extension ${this.exitExtensionSpeed.toFixed(2)}m/s`);
- }
- _advanceExitExtension(root,heading,elapsed){
+ _advanceExitExtension(root,elapsed){
   const m=this._exitExtension;
   if(!m||!this.exitPair)return;
-  // Consume only the current tick, never accumulated time after a pause
-  // or blockage. Limit long frame gaps to avoid a target teleport.
-  const dt=Math.min(.10,Math.max(0,elapsed-m.lastAt));m.lastAt=elapsed;
-  const from=this.exitPair[0],distance=d2(from,root);
-  // Retain the ordinary exit planner's 8m search bound.
-  const step=Math.min(Math.max(0,this.exitExtensionSpeed)*dt,Math.max(0,8-distance));
+  const dt=Math.min(.10,Math.max(0,elapsed-m.lastAt));
+  m.lastAt=elapsed;
+  // Keep the 8 m limit. Virtual targets may cross any furniture footprint.
+  const step=Math.min(this.exitExtensionSpeed*dt,8-d2(this.exitPair[0],root));
   if(step<=1e-8)return;
-  const move=dir=>{
-   const dx=dir[0]*step,dy=dir[1]*step;
-   const to=[from[0]+dx,from[1]+dy];
-   // An alternative direction must still move outward; never pull the
-   // retreat target back toward the stalled agent or through furniture.
-   if(d2(to,root)<distance-1e-8||!this._exitExtensionSegmentSafe(from,to))return false;
-   this.exitPair=this.exitPair.map(p=>[p[0]+dx,p[1]+dy,p[2]]);
-   m.dir=dir;if(m.blocked)console.log(`[Furniture] atom=${this.id} continuous extension resumed`);
-   m.blocked=false;
-   return true;
-  };
-  // In free space the target follows a single outward ray at exactly
-  // speed*dt, without 1m waypoints, easing curves or periodic pauses.
-  if(move(m.dir))return;
-  // If a collider blocks the ray, reuse the existing exit search for an
-  // alternative direction, without jumping to that distant waypoint.
-  // Throttle the expensive search; a blocked target remains at its last
-  // safe location and is not advanced by any unspent time.
-  if(elapsed>=m.retryAt){
-   m.retryAt=elapsed+.5;
-   const farther=this.findOrdinaryExit(root,heading,Math.min(8,distance+1.0));
-   if(farther&&d2(farther[0],from)>1e-6){
-    const dir=norm2([farther[0][0]-from[0],farther[0][1]-from[1]]);
-    if(move(dir))return;
-   }
-  }
-  if(!m.blocked)console.log(`[Furniture] atom=${this.id} continuous extension blocked; holding safe target`);
-  m.blocked=true;
+  const dx=m.dir[0]*step,dy=m.dir[1]*step;
+  this.exitPair=this.exitPair.map(([x,y,z])=>[x+dx,y+dy,z]);
  }
  worldPair(){
   if(!this.active||this.id==null)return null;
@@ -805,9 +763,9 @@ export class FurnitureController{
      // A subsequent stall must satisfy the configured detection time again.
      this._exitExtension=null;this._exitWindow={t:elapsed,start:root.slice()};
      console.log(`[Furniture] atom=${this.id} exit movement resumed; extension stopped`);
-    }else this._advanceExitExtension(root,heading,elapsed);
+    }else this._advanceExitExtension(root,elapsed);
    }else if(elapsed-w.t>=this.exitStallTime){
-    if(d2(w.start,root)<.03)this._beginExitExtension(root,elapsed);
+    if(d2(w.start,root)<.03)this._beginExitExtension(root,heading,elapsed);
     this._exitWindow={t:elapsed,start:root.slice()};
    }
   }
