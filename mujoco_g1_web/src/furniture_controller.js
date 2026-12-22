@@ -14,6 +14,7 @@ export class FurnitureController{
   this.near=.90; // Basic-target placement limit only; no TURN proximity gate.
   this.basicGate=1.00;this.switchDistance=.70;this.approachDistance=.0;
   this.approachSettleTime=2.5; // s, Walking hold before normal Furniture entry
+  this.approachSettleTimeout=6.0; // s from SETTLE start, including the normal hold
   this.approachSettleHeight=.55; // m, world surface height at/above which SETTLE uses the high gap
   this.approachSettleHighDistance=.50; // m, approach gap for high surfaces during SETTLE
   this._approachSettleSince=null;this._approachSettlePair=null;
@@ -670,13 +671,15 @@ export class FurnitureController{
      // Count only time in the eligible Walking phase, not Recovery.
      if(!canTurn)this._approachSettleSince=null;
      else if(this._approachSettleSince===null)this._approachSettleSince=now;
-     // Require the same facing-error gate as TURN at the moment of entry.
-     // A completed settle timer remains valid while Walking corrects heading.
-     if(this._approachSettleSince!==null&&now-this._approachSettleSince>=Math.max(0,this.approachSettleTime)*1000&&diff<=this.turnAngleDeg){
+     // Use the same uninterrupted Walking timer for both entry paths.
+     const settleMs=this._approachSettleSince===null?0:now-this._approachSettleSince;
+     const ready=settleMs>=Math.max(0,this.approachSettleTime)*1000&&diff<=this.turnAngleDeg;
+     const timedOut=settleMs>=this.approachSettleTimeout*1000;
+     if(this._approachSettleSince!==null&&(ready||timedOut)){
       this.pair=this._approachSettlePair;this.stage='active';this.walkingOverride=null;
       this._approachSettleSince=null;this._approachSettlePair=null;
       this._stallRetryKey=null;this.manualTarget=null;this.manualFacing=null;
-      console.log(`[Furniture] atom=${this.id} SETTLE COMPLETE distance=${near.dist.toFixed(3)} error_deg=${diff.toFixed(1)}; furniture policy ON`);
+      console.log(`[Furniture] atom=${this.id} SETTLE ${ready?'COMPLETE':'TIMEOUT'} distance=${near.dist.toFixed(3)} error_deg=${diff.toFixed(1)}; furniture policy ON`);
      }else this.setWalkingCommand(root,heading,settleDisplacement,away);
     }else{
      // Drift outside switchDistance: approach again, then start a fresh hold.
