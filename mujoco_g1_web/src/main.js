@@ -848,6 +848,15 @@ function updateSafeTarget(cur){
  safeNavInfo.obstacles=safePlanner?.obstacleCount??0;
  safeNavInfo.safeX=xy[0];safeNavInfo.safeY=xy[1];
 }
+// A downward left double in Furniture selects STAY immediately. Anchor
+// Walking only when the physical Root has finished leaving the furniture.
+function stayAtExitRoot(root){
+ if(demoDriving())return;
+ vrState.targetFrozen=true;
+ targetXY.x=root[0];targetXY.y=root[1];
+ hmdTarget.reset();
+ safePlanner?.reset(); // Discard smoothing and rescue routes for the old approach.
+}
 function handleVRPacket(vals){
  vrState.last=vals;vrState.received=performance.now();furnitureStatus.VRH1++;
  // The Newton inference path freezes its startup walking target on the FIRST
@@ -894,7 +903,12 @@ function handleVRPacket(vals){
      let pointed=null;
      if(forward[2]>-.65&&Math.hypot(...forward.slice(0,2))>=.10)
        pointed=furnitureController?.enterPointed(hand,forward)??null;
-     if(pointed===true){
+     if(forward[2]<=-.65&&furnitureController?.active){
+      const cur=getState();
+      vrState.targetFrozen=true;
+      furnitureController.requestExit(cur.rootPos,calcHeading(cur.rootRot),stayAtExitRoot);
+      console.log('[VR] left double down: EXIT then STAY at exit Root');
+     }else if(pointed===true){
       vrState.targetFrozen=true;
       if(furnitureController.manualTarget){targetXY.x=furnitureController.manualTarget[0];targetXY.y=furnitureController.manualTarget[1];}
       console.log('[VR] left double: pointed furniture ENTRY LOCK',furnitureController?.locked);

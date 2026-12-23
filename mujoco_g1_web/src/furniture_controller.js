@@ -34,11 +34,11 @@ export class FurnitureController{
   this.exitStallTime=0.5;       // Stall detection time (s)
   this.exitExtensionSpeed=0.3;  // Target extension speed (m/s)
   this._exitExtension=null;this._exitStartedOutside=false;
-  this._exitWindow=null;this._refreshAt=0;this.lastRoot=null;this.lastHeading=0;
+  this._onExitComplete=null;this._exitWindow=null;this._refreshAt=0;this.lastRoot=null;this.lastHeading=0;
   this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,
     active:false,localPosition:null,localFacing:null,worldTarget:null,worldFacing:null};
  }
- reset(){this._approachSettleSince=null;this._approachSettlePair=null;this.stage='idle';this.id=null;this.pair=null;this.exitPair=null;this.locked=null;this.manualTarget=null;this.manualFacing=null;this.walkingOverride=null;this._exitWindow=null;this._exitExtension=null;this._exitStartedOutside=false;this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,active:false,localPosition:null,localFacing:null,worldTarget:null,worldFacing:null};}
+ reset(){this._onExitComplete=null;this._approachSettleSince=null;this._approachSettlePair=null;this.stage='idle';this.id=null;this.pair=null;this.exitPair=null;this.locked=null;this.manualTarget=null;this.manualFacing=null;this.walkingOverride=null;this._exitWindow=null;this._exitExtension=null;this._exitStartedOutside=false;this.approachInfo={phase:'idle',atom:null,basicDistance:null,nearestDistance:null,turnErrorDeg:null,active:false,localPosition:null,localFacing:null,worldTarget:null,worldFacing:null};}
  get active(){return this.stage==='active'||this.stage==='exit';}
  status(){
   if(this.stage==='exit'&&this.locked!==null&&this.locked!==this.id)
@@ -48,6 +48,7 @@ export class FurnitureController{
  enter(id){
   if(!this.scene.get(id))return false;
   this._approachSettleSince=null;this._approachSettlePair=null;
+  this._onExitComplete=null; // A new entry supersedes a pending STAY.
   this.locked=id;
   if(this.active){
    // Newton reapproach/transfer: exit current furniture, retain the next lock.
@@ -69,9 +70,14 @@ export class FurnitureController{
   }
   if(best==null)return false;return this.enter(best);
  }
- requestExit(root,heading){
+ requestExit(root,heading,onComplete=null){
   if(this.stage==='turn'||this.stage==='approach'||this.stage==='settle'||this.stage==='pending'){this.reset();return true;}
-  if(this.active){this.locked=null;this.manualTarget=null;this.manualFacing=null;this.stage='exit';this._exitExtension=null;this._setExitTarget(root,heading);this._exitWindow=null;return true;}
+  if(this.active){
+   this.locked=null;this.manualTarget=null;this.manualFacing=null;
+   this.stage='exit';this._onExitComplete=onComplete;
+   this._exitExtension=null;this._setExitTarget(root,heading);this._exitWindow=null;
+   return true;
+  }
   return false;
  }
  requestRefresh(root,heading,nearestRootOnly=false){
@@ -706,7 +712,7 @@ export class FurnitureController{
    const outside=[...this.scene.active.keys()].every(id=>
       this.scene.outsideClearance(id,root,completionClearance));
    if(outside){
-    const old=this.id;
+    const old=this.id,onComplete=this._onExitComplete;
     // Keep explicit transfers and their frozen walking targets.
     const transfer=this.locked!==null&&this.manualTarget!==null?
       {id:this.locked,target:this.manualTarget.slice(),facing:this.manualFacing?.slice()??null}:null;
@@ -717,7 +723,10 @@ export class FurnitureController{
      this.cooldown.delete(transfer.id);
      this.stage='pending';
      console.log(`[Furniture] atom=${old} EXIT COMPLETE -> ENTRY LOCK atom=${transfer.id}`);
-    }else console.log(`[Furniture] atom=${old} EXIT COMPLETE (XY clearance=${completionClearance.toFixed(3)}m); return to walking/recovery`);
+    }else{
+     onComplete?.(root);
+     console.log(`[Furniture] atom=${old} EXIT COMPLETE (XY clearance=${completionClearance.toFixed(3)}m); return to walking/recovery`);
+    }
     return false;
    }
    if(!this.exitPair)this._setExitTarget(root,heading);

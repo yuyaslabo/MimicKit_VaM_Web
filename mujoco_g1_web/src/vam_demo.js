@@ -9,7 +9,7 @@ export class VaMFurnitureDemo extends OfflineFurnitureDemo{
   this.available=0;
   this._selectedInCycle=new Set(); // Successfully locked atom IDs in the current round.
   // Randomize only the basic Walking target at a new demo selection.
-  this.approachJitterRadius=1.0; // m, max XY offset from ordinary safe target (0 = off).
+  this.approachJitterRadius=5.0; // m, max XY offset from ordinary safe target (0 = off).
   this._approachPose=null;
   this._moveRetryAfter=0;
  }
