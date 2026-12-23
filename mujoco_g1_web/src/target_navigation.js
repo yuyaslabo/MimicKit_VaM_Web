@@ -105,7 +105,7 @@ export class SafeTargetPlanner{
   this.scene=scene;
   // Exact Newton amp_g1_vam_env.yaml overrides; remaining values match
   // TaskLocationEnv defaults unless the inference YAML overrides them.
-  this.radius=1.20;this.directRadius=2.00;this.grid=.10;this.clearance=.20;
+  this.radius=1.20;this.directRadius=2.00;this.grid=.10;this.clearance=.25;
   this.playerRadius=.50;this.heightBelow=.80;this.heightAbove=.70;
   this.escapeSpacing=.05;this.rescueStall=1.5;this.moveThreshold=.12;
   this.goalChange=.35;this.rescueMinGoal=.55;this.routeInterval=.35;
