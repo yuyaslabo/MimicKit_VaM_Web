@@ -1021,7 +1021,7 @@ async function initMuJoCo(){
   console.warn('[Furniture] nonzero head offset requires separate world rotation adjustment');
  resetHumanoid();
 }
-function resetHumanoid(){
+function resetHumanoid({resetBasicTarget=false}={}){
  if(!model)return;
  mujoco.mj_resetData(model,data);
  furnitureScene?.sync();
@@ -1037,10 +1037,21 @@ function resetHumanoid(){
  commandedAction=Float32Array.from(init);drivenAction=Float32Array.from(init);
  currentAction=null;simulationSeconds=0;accum=0;physTick=0;resetGrace=120;
  policyRouter.reset();stallNoiseFallback.reset();furnitureController?.reset();hmdTarget.reset();
- offlineDemo?.robotReset(Array.from(data.qpos.slice(0,3)),performance.now());
- vamDemo?.robotReset(Array.from(data.qpos.slice(0,3)),performance.now());
+ const root=Array.from(data.qpos.slice(0,3));
+ if(resetBasicTarget){
+  // UI Reset starts at the restored Root. Active demos may replace this
+  // fallback with a fresh approach, without changing manual tracking.
+  targetXY.x=root[0];targetXY.y=root[1];
+  if(!demoDriving())vrState.targetFrozen=true;
+ }
+ offlineDemo?.robotReset(root,performance.now());
+ vamDemo?.robotReset(root,performance.now());
  safePlanner?.reset();safePlannerSuspended=false;
  safeTargetXY.x=targetXY.x;safeTargetXY.y=targetXY.y;
+ if(resetBasicTarget){
+  if(safePlanner)safePlanner.safe=[targetXY.x,targetXY.y];
+  safeNavInfo.safeX=targetXY.x;safeNavInfo.safeY=targetXY.y;
+ }
  console.log('[MuJoCo] reset initial root',p,'initial dof',init);
 }
 function applyActions(action){
@@ -1319,7 +1330,7 @@ function initGUI(){
  gui=new GUI({title:'MimicKit / MuJoCo'});
  gui.close(); // Start collapsed; click the title bar to expand.
  gui.add(vamDemo,'enabled').name('VaM Sync Demo');
- gui.add({reset:resetHumanoid},'reset').name('Reset');
+ gui.add({reset:()=>resetHumanoid({resetBasicTarget:true})},'reset').name('Reset');
  const vd=gui.addFolder('VaM Sync Demo Settings');
  vd.add(vamDemo,'phase').name('Demo phase').listen().disable();
  vd.add(vamDemo,'available').name('Eligible furniture').listen().disable();
@@ -1355,7 +1366,7 @@ function initGUI(){
   ctrl.add({exit:()=>furnitureController?.requestExit(getState().rootPos,calcHeading(getState().rootRot))},'exit').name('Exit furniture'),
   ctrl.add({refresh:()=>furnitureController?.requestRefresh(getState().rootPos,calcHeading(getState().rootRot))},'refresh').name('Refresh head target')
  );
- ctrl.add(vrState,'followHMD').name('Track HMD (VR)');ctrl.add(vrState,'targetFrozen').name('Target frozen');
+ ctrl.add(vrState,'followHMD').name('Track HMD (VR)');ctrl.add(vrState,'targetFrozen').name('Target frozen').listen();
   const approach=gui.addFolder('Furniture approach / Newton observation');
   approach.add(approachVisual,'show').name('Show approach markers');
   for(const [key,name] of [
@@ -1376,8 +1387,8 @@ function initGUI(){
  visual.add(visualSettings,'showColliders').name('Collision shapes').onChange(refreshVisualVisibility);
  const t=gui.addFolder('Location target');
  vamDemoManualControls.push(
-  t.add(targetXY,'x',-5,5,.05).name('Target X'),
-  t.add(targetXY,'y',-5,5,.05).name('Target Y')
+  t.add(targetXY,'x',-5,5,.05).name('Target X').listen(),
+  t.add(targetXY,'y',-5,5,.05).name('Target Y').listen()
  );
  // Read-only diagnostics; the green sphere still uses the *same* values that
  // are fed into the Walking policy observation.
