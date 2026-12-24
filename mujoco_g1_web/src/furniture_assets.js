@@ -61,7 +61,7 @@ export class FurnitureAsset{
   this.roots=[];
   this.buildRootPool();
  }
- buildRootPool(minHeight=0.10,maxHeight=0.90,inset=0.30,clearance=0.14){
+ buildRootPool(minHeight=0.10,maxHeight=0.75,inset=0.30,clearance=0.14){
   // Entry edge checks share the exact same height limit and local bottom
   // reference as the Root target pool. Rebuild cached edges if it changes.
   this.rootSurfaceMinHeight=minHeight;
