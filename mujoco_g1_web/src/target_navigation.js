@@ -46,6 +46,9 @@ function segmentsIntersect(a,b,c,d){
  return t>=-1e-9&&t<=1+1e-9&&u>=-1e-9&&u<=1+1e-9;
 }
 function segmentFree(a,b,obs,clearance=.20){
+ // A stationary goal (Reset or STAY) only needs point clearance. A
+ // zero-length segment would otherwise appear collinear with every edge.
+ if(a[0]===b[0]&&a[1]===b[1])return allFree(a,obs,clearance);
  const low=[Math.min(a[0],b[0]),Math.min(a[1],b[1])],high=[Math.max(a[0],b[0]),Math.max(a[1],b[1])];
  for(const o of obs){
   if(!aabbOverlaps(low,high,o))continue;
