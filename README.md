@@ -1,5 +1,8 @@
 # MimicKit_VaM_Web
 
+> **Note:** This README is currently being updated to reflect the latest version (`v1.6.1`). Updated documentation will be available soon.
+
+
 **Web-based inference and physics simulation for Virt-A-Mate (VaM), derived from [MimicKit_VaM](https://github.com/yuyaslabo/MimicKit_VaM).**
 
 [Open Web Application](https://yuyaslabo.github.io/MimicKit_VaM_Web/) · [Windows Bridge Releases](https://github.com/yuyaslabo/MimicKit_VaM_Web/releases) · [Original Newton Project](https://github.com/yuyaslabo/MimicKit_VaM)
