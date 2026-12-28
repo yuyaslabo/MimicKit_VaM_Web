@@ -13,7 +13,7 @@ export class FurnitureController{
   this.manualTarget=null;this.manualFacing=null;
   this.near=.90; // Basic-target placement limit only; no TURN proximity gate.
   this.basicGate=1.00;this.switchDistance=.70;this.approachDistance=.0;
-  this.approachSettleTime=2.5; // s, Walking hold before normal Furniture entry
+  this.approachSettleTime=1.5; // s, Walking hold before normal Furniture entry
   this.approachSettleTimeout=6.0; // s from SETTLE start, including the normal hold
   this.approachSettleHeight=.55; // m, world surface height at/above which SETTLE uses the high gap
   this.approachSettleHighDistance=.50; // m, approach gap for high surfaces during SETTLE
