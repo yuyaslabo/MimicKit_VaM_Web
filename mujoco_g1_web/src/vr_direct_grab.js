@@ -5,6 +5,7 @@ export class VRDirectGrab {
   constructor(opts={}) {
     this.enabled=opts.enabled??true;
     this.radius=opts.radius??.30;
+    this.handHeightOffsetM=opts.handHeightOffsetM??-0.10; // World Z, after VR height scaling
     this.kp=opts.kp??600;
     this.kd=opts.kd??30;
     this.maxForce=opts.maxForce??500;
@@ -14,8 +15,8 @@ export class VRDirectGrab {
   }
   reset() {
     this.hands={
-      left:{pressed:false,armed:false,body:null,hand:null,trigger:0,at:-Infinity},
-      right:{pressed:false,armed:false,body:null,hand:null,trigger:0,at:-Infinity}
+      left:{pressed:false,armed:false,body:null,isHand:false,hand:null,trigger:0,at:-Infinity},
+      right:{pressed:false,armed:false,body:null,isHand:false,hand:null,trigger:0,at:-Infinity}
     };
     this.lastBody=new Map();this.leftStatus='none';this.rightStatus='none';this.peakForce=0;
   }
@@ -58,6 +59,8 @@ export class VRDirectGrab {
       }
       if(minDist<this.radius){
         h.body=closest;
+        // VaM CP 3 = right hand, 4 = left hand. Either controller can grab either hand.
+        h.isHand=closest===bodyMap[contactBodyMap[3]] || closest===bodyMap[contactBodyMap[4]];
         this[name+'Status']=`body ${closest}`;
         return closest;
       }
@@ -85,7 +88,9 @@ export class VRDirectGrab {
       }
       this.lastBody.set(name,{body:b,p,simTime});
       const pressure=(Math.max(.3,Math.min(1,h.trigger))-.3)/.7;
-      const f=p.map((x,i)=>(this.kp*(h.hand[i]-x)-this.kd*v[i])*pressure);
+      // Offset only the spring target, leaving the tracked hand and hit test unchanged.
+      const targetZ=h.hand[2]+(h.isHand?this.handHeightOffsetM:0);
+      const f=p.map((x,i)=>(this.kp*((i===2?targetZ:h.hand[i])-x)-this.kd*v[i])*pressure);
       const mag=Math.hypot(...f);
       if(!Number.isFinite(mag)||mag<1e-12)continue;
       const scale=Math.min(1,this.maxForce/mag);
