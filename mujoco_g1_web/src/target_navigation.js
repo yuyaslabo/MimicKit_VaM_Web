@@ -136,8 +136,8 @@ export class SafeTargetPlanner{
   this.rescueCornerReach=.28;this.rescueSideSwitchPenalty=.60;
   // Walking can settle before a fixed graph corner. Lead it past the corner
   // once nearby, but keep the original graph and final goal unchanged.
-  this.rescueCornerPushTrigger=.45;this.rescueCornerPushReach=.60;
-  this.smoothTau=.25;this.smoothSpeed=1.0;this.rescueMinReach=.45;
+  this.rescueCornerPushTrigger=.60;this.rescueCornerPushReach=.75;
+  this.smoothTau=0.25;this.smoothSpeed=1.0;this.rescueMinReach=.45;
   // Near furniture, avoid a zero-distance Walking waypoint. A short move
   // strictly away from the nearest collider is allowed even while the root
   // is still inside the CLEARANCE shell (never inside the solid footprint).

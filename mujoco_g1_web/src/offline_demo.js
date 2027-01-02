@@ -32,6 +32,7 @@ export class OfflineFurnitureDemo {
   // Grid coordinates are stable across the demo session and do not depend on
   // furniture world-body offsets, yaw or grid origin.
   this.gridCells=new Map();
+  this._selectedInCycle=new Set(); // Only successful locks count toward the current round.
  }
  _shuffle(items){
   for(let i=items.length-1;i>0;i--){const j=Math.floor(this.random()*(i+1));[items[i],items[j]]=[items[j],items[i]];}
@@ -57,9 +58,7 @@ export class OfflineFurnitureDemo {
    const hx=(asset.nx-1)*asset.resolution/2,hy=(asset.ny-1)*asset.resolution/2;
    const radius=Math.hypot(hx,hy); // conservative nonoverlap, including rotated boxes
    let pose=null,selectedSlot=null;
-   // Keep the random grid layout connected by 8-neighbor cells whenever
-   // geometry permits. Without this, a sparsely populated 3 m grid can have
-   // no adjacent furniture to choose when the 15 s timer expires.
+   // Prefer a connected layout for placement only. Locks can span the entire grid.
    const adjacent=used.length?slots.filter(slot=>used.some(u=>
      Math.max(Math.abs(slot[0]-u.slot[0]),Math.abs(slot[1]-u.slot[1]))===1)):[];
    const candidates=adjacent.length?[...adjacent,...slots.filter(slot=>!adjacent.includes(slot))]:slots;
@@ -104,55 +103,37 @@ export class OfflineFurnitureDemo {
   }
   return null;
  }
- _next(root,now){
-  const available=[...this.scene.active.keys()].filter(id=>demoAllowsFurniture(id)&&this.scene.get(id)?.asset.roots.length>0);
-  if(!available.length){this.phase=this.placed?'No climbable furniture':'No furniture XML';this.selected=null;this.atom='none';this._retryAfter=now+2000;return;}
-  const alternatives=available.filter(id=>id!==this._lastSelected);
-  const options=alternatives.length?alternatives:available;
-  const previousCell=this.gridCells.get(this._lastSelected);
-  let candidates;
-  if(previousCell){
-   // Exactly eight neighboring cells (including diagonals); choose a random
-   // *furniture* among the occupied cells, not among empty grid coordinates.
-   const adjacent=options.filter(id=>{
-    const cell=this.gridCells.get(id);
-    return cell&&Math.max(Math.abs(cell[0]-previousCell[0]),
-      Math.abs(cell[1]-previousCell[1]))===1;
-   });
-   const distant=options.filter(id=>!adjacent.includes(id));
-   // Prefer neighbors strictly. If none is reachable (unregistered/climbability
-   // or failed safe approach), use the closest occupied grid cells as a fallback
-   // so demos with only one or unusually large XML furniture do not deadlock.
-   this._shuffle(distant).sort((a,b)=>{
-    const ca=this.gridCells.get(a),cb=this.gridCells.get(b);
-    const da=ca?Math.max(Math.abs(ca[0]-previousCell[0]),Math.abs(ca[1]-previousCell[1])):Infinity;
-    const db=cb?Math.max(Math.abs(cb[0]-previousCell[0]),Math.abs(cb[1]-previousCell[1])):Infinity;
-    return da-db;
-   });
-   candidates=[...this._shuffle(adjacent),...distant];
-  }else{
-   // On first start choose a random furniture from the closest occupied ring
-   // around the agent spawn (no previous selected cell exists yet).
-   const dist=id=>{const c=this.gridCells.get(id);return c?Math.max(Math.abs(c[0]),Math.abs(c[1])):Infinity;};
-   const near=Math.min(...options.map(dist));
-   candidates=[...this._shuffle(options.filter(id=>dist(id)===near)),
-               ...this._shuffle(options.filter(id=>dist(id)!==near))];
-  }
+ // Match VaM Demo's random rounds, keeping the ordinary offline approach.
+ // Across rounds, try the previous lock last so other usable atoms go first.
+ _tryChoose(ids,root){
+  const candidates=this._shuffle(ids.filter(id=>id!==this._lastSelected));
+  if(ids.includes(this._lastSelected))candidates.push(this._lastSelected);
   for(const id of candidates){
    const approach=this._approach(id,root);
-   if(!approach)continue;
-   if(!this._lockApproach(id,approach))continue;
+   if(!approach||!this._lockApproach(id,approach))continue;
+   this._selectedInCycle.add(id);
    this.selected=id;this.atom=String(id);this._lastSelected=id;
-   this.policyStartedAt=null;this.remaining='—';this.phase='Approaching';
+   this.policyStartedAt=null;this.remaining='—';this.phase='Approaching';this._retryAfter=0;
    const cell=this.gridCells.get(id);
-   const distance=previousCell&&cell?Math.max(Math.abs(cell[0]-previousCell[0]),
-     Math.abs(cell[1]-previousCell[1])):null;
-   const origin=distance===null?'initial':distance===0?'single furniture':distance===1?'8-neighbor':`fallback ring=${distance}`;
-   if(distance!==null && distance>1)console.warn(`[Demo] No reachable adjacent furniture; ${origin}`);
-   console.log(`[Demo] LOCK atom=${id} cell=${cell?.join(',')??'?'} (${origin}) target=${approach.target.map(v=>v.toFixed(2)).join(',')}`);
-   return;
+   console.log(`[Demo] LOCK atom=${id} cell=${cell?.join(',')??'?'} target=${approach.target.map(v=>v.toFixed(2)).join(',')}`);
+   return true;
   }
-  this.phase='No safe approach';this.selected=null;this.atom='none';this._retryAfter=now+2000;
+  return false;
+ }
+ _next(root,now){
+  const available=[...this.scene.active.keys()].filter(id=>demoAllowsFurniture(id)&&this.scene.get(id)?.asset.roots.length>0);
+  const unselected=available.filter(id=>!this._selectedInCycle.has(id));
+  if(this._tryChoose(unselected,root))return;
+  // End the round if all remaining atoms were tried and none could be
+  // locked. Avoid retrying the same unsuccessful candidates in this tick.
+  if(this._selectedInCycle.size){
+   const previous=available.filter(id=>this._selectedInCycle.has(id));
+   this._selectedInCycle.clear();
+   if(this._tryChoose(previous,root))return;
+  }
+  this.selected=null;this.policyStartedAt=null;this.atom='none';this.remaining='—';
+  this.phase=available.length?'No safe approach':(this.placed?'No climbable furniture':'No furniture XML');
+  this._retryAfter=now+2000;
  }
  // Shared by the offline and VaM-synchronized showcases. Do not bypass
  // FurnitureController.enter(): it queues an ordinary EXIT before transfer.
@@ -166,6 +147,7 @@ export class OfflineFurnitureDemo {
  }
  start(root,now){
   this.active=true;this.policyStartedAt=null;this.selected=null;this._lastSelected=null;
+  this._selectedInCycle.clear();this._retryAfter=0;
   this.remaining='—';this.phase='Placing';
   this.controller.reset();this.controller.cooldown.clear();
   // Random initial elevation from reclining through the forward limit.
@@ -180,7 +162,7 @@ export class OfflineFurnitureDemo {
   if(!this.active)return false;
   this.active=false;this.selected=null;this.policyStartedAt=null;this.atom='none';
   this.remaining='—';this.phase='Bridge connected';this.placed=0;
-  this.gridCells.clear();this._lastSelected=null;
+  this.gridCells.clear();this._lastSelected=null;this._selectedInCycle.clear();
   this.controller.reset();this.controller.cooldown.clear();
   this.controller.demoHeadAngleRange=null;
   this.controller.demoRandom=Math.random;
