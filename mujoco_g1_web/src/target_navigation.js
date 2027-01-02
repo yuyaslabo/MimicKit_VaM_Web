@@ -67,6 +67,12 @@ function segmentFree(a,b,obs,clearance=.20){
 }
 function allFree(p,obs,clearance){return obs.every(o=>!inBBox(p,o)||pointFree(p,o,clearance));}
 function playerFree(p,player,radius){return !player||dist(p,player)>=radius-1e-8;}
+function playerPathFree(center,p,player,radius){
+ if(!player)return true;
+ return dist(center,player)>=radius-1e-6?
+   segmentPointDistance2(center,p,player)>=radius*radius-1e-8:
+   dot(sub(p,center),sub(center,player))>=-1e-8;
+}
 function offsetCorners(poly,clearance,extra){
  const out=[];
  for(let i=0;i<poly.length;i++){
@@ -692,27 +698,27 @@ export class SafeTargetPlanner{
   if(virtual)return {point:virtual,virtualCorner:true};
   return push?{point:push,virtualCorner:false}:null;
  }
- // Move toward the farthest VISIBLE node of the retained A* route. Clip the
- // immediate command to the existing 1.20m policy lookahead, and skip corners
- // as soon as they become unnecessary. A route is never followed through a
- // newly moved collider or the HMD player clearance.
- rescueWaypoint(route,center,player,fullObs){
+ // Keep the farthest visible A* node as the heading even when the local
+ // straight segment permits a longer command. Never overshoot that node.
+ rescueWaypoint(route,center,player,fullObs,limit=this.radius){
   if(!route?.path?.length||route.path.length<2)return null;
   route.virtualCorner=false;
   const first=Math.max(1,Math.min(route.path.length-1,route.index??1));
   const last=route.path.length-1;
   const strictPlayer=route.mode==='RESCUE A* NARROW'||route.mode==='RESCUE GRID A*';
   const travelFree=p=>segmentFree(center,p,fullObs,this.clearance)&&
-      (!strictPlayer||!player||(
-       dist(center,player)>=this.playerRadius-1e-6?
-       segmentPointDistance2(center,p,player)>=this.playerRadius*this.playerRadius-1e-8:
-       dot(sub(p,center),sub(center,player))>=-1e-8));
+      (!strictPlayer||playerPathFree(center,p,player,this.playerRadius));
   let index=first;
   while(index<last&&dist(center,route.path[index])<=this.rescueCornerReach)index++;
   for(let j=last;j>=index;j--){
    const target=route.path[j],length=dist(center,target);
    if(length<.07||!travelFree(target))continue;
-   const p=add(center,mul(sub(target,center),Math.min(1,this.radius/length)));
+   const toward=d=>add(center,mul(sub(target,center),Math.min(1,d/length)));
+   let p=toward(limit);
+   // If the extension would cross the player, retain the normal lookahead.
+   if(limit>this.radius&&length>this.radius&&
+      (!playerFree(p,player,this.playerRadius)||!playerPathFree(center,p,player,this.playerRadius)))
+    p=toward(this.radius);
    if(!playerFree(p,player,this.playerRadius)||
       !allFree(p,fullObs,this.clearance)||
       !travelFree(p))continue;
@@ -731,7 +737,7 @@ export class SafeTargetPlanner{
   }
   return null;
  }
- // Validate not just the next 1.20m command but every remaining graph
+ // Validate not just the next command but every remaining graph
  // segment, so moving a distant piece of furniture invalidates the route
  // before the agent enters a dead-end detour.
  rescuePathValid(route,player,fullObs){
@@ -746,9 +752,9 @@ export class SafeTargetPlanner{
   }
   return true;
  }
- rescueTry(center,want,player,obs,now,fullPathObs=obs,arrivedAtSafe=false){
+ rescueTry(center,want,player,obs,now,fullPathObs=obs,arrivedAtSafe=false,limit=this.radius){
   // Do not start rescue when the final target is fully visible. Conversely,
-  // local 2m line-of-sight alone must not cancel a multi-furniture route.
+  // local line-of-sight alone must not cancel a multi-furniture route.
   if(dist(want,center)<this.rescueMinGoal||
       (segmentFree(center,want,fullPathObs,this.clearance)&&
        allFree(want,fullPathObs,this.clearance))){this.rescueReset();return null;}
@@ -768,35 +774,54 @@ export class SafeTargetPlanner{
   r.active=true;
   const cache=this.routeCache;
   const changed=!!cache?.want&&dist(cache.want,want)>=this.goalChange;
-  // A clear path to the 6 m graph / 2.5 m grid horizon can still end on
-  // this side of the last obstacle. Replan from the current root before
-  // Walking settles there. Never extend the endpoint through the obstacle.
-  // Also retire a displaced endpoint once the actual goal is usable again.
-  // Keep an intentional stand-off if the actual goal is still occupied.
+  // Once the final leg of a horizon-limited route is visible, its endpoint
+  // is only a planning boundary. Slide the command with the root until a
+  // real obstruction requires a new route. Never skip an outstanding turn.
+  const rollingTarget=route=>{
+   if(!route.horizonLimited||route.index!==route.path.length-1||
+      limit!==this.directRadius||dist(center,want)<=limit)return null;
+   const p=add(center,mul(unit(sub(want,center)),limit));
+   if(!segmentFree(center,p,fullPathObs,this.clearance)||
+      !playerFree(p,player,this.playerRadius)||
+      !playerPathFree(center,p,player,this.playerRadius))return null;
+   route.rolling=true;
+   route.point=p;
+   return {point:p,mode:route.mode,rolling:true};
+  };
+  if(cache?.rolling&&!changed){
+   const moving=rollingTarget(cache);
+   if(moving)return moving;
+  }
+  // If straight travel is blocked, retire the old horizon while there is
+  // still lookahead left. Require progress to avoid replanning every tick
+  // with a short grid horizon. Keep real corners and occupied-goal offsets.
   const end=cache?.path?.at(-1);
-  const reachedLocalEnd=end&&dist(center,end)<=this.rescueMinReach+1e-8&&dist(end,want)>1e-6&&
-    (cache.horizonLimited||(allFree(want,fullPathObs,this.clearance)&&
-                           playerFree(want,player,this.playerRadius)));
-  const reusable=!changed&&!reachedLocalEnd;
+  const refreshEnd=end&&dist(end,want)>1e-6&&(cache.horizonLimited?
+    (cache.index===cache.path.length-1&&dist(center,end)<=limit+1e-8&&
+      (dist(center,cache.root)>=this.rescueMinReach||dist(center,end)<=this.rescueMinReach)):
+    (dist(center,end)<=this.rescueMinReach+1e-8&&allFree(want,fullPathObs,this.clearance)&&
+      playerFree(want,player,this.playerRadius)));
+  const reusable=!changed&&!cache?.rolling&&!refreshEnd;
   const waypoint=cache?.path&&reusable&&this.rescuePathValid(cache,player,fullPathObs)?
-    this.rescueWaypoint(cache,center,player,fullPathObs):null;
+    this.rescueWaypoint(cache,center,player,fullPathObs,limit):null;
   if(waypoint){
    // Keep a single side and its waypoints while the original route is safe;
    // this avoids left/right oscillation on each 30Hz control tick.
    // Never cache a virtual target as a standalone valid graph waypoint:
    // re-derive it each tick from the current reachable intermediate node.
+   const moving=rollingTarget(cache);
+   if(moving)return moving;
    cache.point=cache.virtualCorner?null:waypoint;
    return {point:waypoint,mode:cache.mode??'RESCUE A*',virtualCorner:cache.virtualCorner};
   }
   const cachedValid=reusable&&!!(cache?.point&&
-    dist(cache.point,center)>.30&&dist(cache.point,center)<=this.radius+1e-6&&
+    dist(cache.point,center)>.30&&dist(cache.point,center)<=limit+1e-6&&
     playerFree(cache.point,player,this.playerRadius)&&
     allFree(cache.point,fullPathObs,this.clearance)&&
     segmentFree(center,cache.point,fullPathObs,this.clearance)&&
-    (!(cache.mode==='RESCUE A* NARROW'||cache.mode==='RESCUE GRID A*')||!player||
-     (dist(center,player)>=this.playerRadius-1e-6?
-      segmentPointDistance2(center,cache.point,player)>=this.playerRadius*this.playerRadius-1e-8:
-      dot(sub(cache.point,center),sub(center,player))>=-1e-8)));
+    ((cache.mode!=='RESCUE A* NARROW'&&cache.mode!=='RESCUE GRID A*'&&
+      dist(cache.point,center)<=this.radius+1e-6)||
+     playerPathFree(center,cache.point,player,this.playerRadius)));
   // Avoid repeated graph builds if no viable route exists. A genuinely
   // blocked cached waypoint invalidates immediately, regardless of interval.
   if(cache&&!cache.path&&now-cache.at<this.routeInterval){
@@ -805,12 +830,12 @@ export class SafeTargetPlanner{
   const accept=(selection,mode)=>{
    if(!selection)return null;
    selection.mode=mode;
-   const next=this.rescueWaypoint(selection,center,player,fullPathObs);
+   const next=this.rescueWaypoint(selection,center,player,fullPathObs,limit);
    if(!next)return null;
    if(selection.side)this.routeSide=selection.side;
    this.routeCache={...selection,at:now,root:center.slice(),point:selection.virtualCorner?null:next};
    this.rescueGridAttempt=null;
-   return {point:next,mode,virtualCorner:selection.virtualCorner};
+   return rollingTarget(this.routeCache)??{point:next,mode,virtualCorner:selection.virtualCorner};
   };
   let result=accept(this.visibilityRoute(center,want,player,fullPathObs),'RESCUE A*');
   if(!result&&allFree(center,fullPathObs,this.clearance)){
@@ -834,14 +859,18 @@ export class SafeTargetPlanner{
   this.routeCache={at:now,root:center.slice(),want:want.slice(),point:null,path:null};
   return null;
  }
- smooth(prev,raw,center,player,obs,avoidance,limit,now){
+ smooth(prev,raw,center,player,obs,avoidance,limit,now,rolling=false){
   if(!this.hasSafe||this.lastStamp===null){this.lastStamp=now;this.hasSafe=true;return raw;}
   const dt=bound(now-this.lastStamp,.001,.15);this.lastStamp=now;
   const delta=sub(raw,prev),length=norm(delta);if(length<=1e-6)return raw;
   const alpha=this.smoothTau<=0?1:1-Math.exp(-dt/this.smoothTau);
   let p=add(prev,mul(delta,Math.min(length*alpha,this.smoothSpeed*dt)/length));
   if(this.rescue?.active&&dist(raw,center)>=this.rescueMinReach&&dist(p,center)<this.rescueMinReach)p=raw;
-  const radial=dist(p,center);if(radial>limit)p=add(center,mul(sub(p,center),limit/radial));
+  // For a moving horizon, smooth the heading only. The world-space speed
+  // cap must not let Walking catch up to a temporary planning boundary.
+  const radial=dist(p,center);
+  if(rolling&&(radial<1e-6||dot(sub(p,center),sub(raw,center))<=0))return raw;
+  if(rolling||radial>limit)p=add(center,mul(sub(p,center),limit/radial));
   if(avoidance&&!playerFree(p,player,this.playerRadius))return raw;
   if(!allFree(p,obs,this.clearance)||!segmentFree(center,p,obs,this.clearance)){
    // Clearance-shell escape interpolation is valid only if it maintains the
@@ -877,9 +906,9 @@ export class SafeTargetPlanner{
     if(near<=this.radius)relevant.push(hmd);}
   }
   this.obstacleCount=relevant.length;
-  this.latestRelevant=relevant;
+  this.latestRelevant=directRelevant;
   const wasVirtual=this.virtualCornerTarget;
-  let raw=clipped,context=relevant,avoidance=false,limit=this.radius,mode='DIRECT',virtualCorner=false;
+  let raw=clipped,context=relevant,avoidance=false,limit=this.radius,mode='DIRECT',virtualCorner=false,rolling=false;
   // Give an actually clear, full straight path priority over any cached
   // corner/wall route. This also prevents stale Rescue state making the agent
   // detour when the furniture or user target has moved out of the path.
@@ -893,8 +922,8 @@ export class SafeTargetPlanner{
   // A clear LOCAL segment may occur halfway through an active detour while
   // the full goal is still hidden behind furniture. Do not reset Rescue in
   // that case, or when arrival at the old target requests a new full route.
-  if(segmentFree(center,direct,directRelevant,this.clearance)&&
-      (fullDirectClear||(!this.rescue?.active&&!arrivedAtSafe))){
+  const localDirectClear=segmentFree(center,direct,directRelevant,this.clearance);
+  if(localDirectClear&&(fullDirectClear||(!this.rescue?.active&&!arrivedAtSafe))){
    raw=direct;context=directRelevant;limit=this.directRadius;this.rescueReset();
   }else{
    avoidance=true;
@@ -926,8 +955,15 @@ export class SafeTargetPlanner{
    }
    // A blocked full goal plus arrival at the last safe target requests A*
    // immediately. Otherwise retain the original movement/time stall trigger.
-   const rescue=this.rescueTry(center,goal,physicalPlayer,relevant,now,heightRelevant,arrivedAtSafe);
-   if(rescue){raw=rescue.point;mode=rescue.mode;virtualCorner=!!rescue.virtualCorner;this.rescueFallback=null;}
+   // Only the clear prefix of the goal ray is needed to extend lookahead.
+   // Keep A* active until the full goal opens, including on cached routes.
+   const rescueLimit=localDirectClear?this.directRadius:this.radius;
+   const rescue=this.rescueTry(center,goal,physicalPlayer,relevant,now,heightRelevant,arrivedAtSafe,rescueLimit);
+   if(rescue){
+    raw=rescue.point;mode=rescue.mode;virtualCorner=!!rescue.virtualCorner;this.rescueFallback=null;
+    rolling=!!rescue.rolling;
+    if(rolling||dist(center,raw)>this.radius){limit=rescueLimit;context=directRelevant;}
+   }
    else if(this.rescue?.active&&this.routeCache&&!this.routeCache.path&&
           (this.rescueFallback?.point||dist(raw,center)<this.rescueMinReach)){
     // Do not replace a usable regular target just because a graph failed.
@@ -936,10 +972,14 @@ export class SafeTargetPlanner{
     // the root reaches a position from which A* succeeds.
     const escape=this.rescueFallbackWaypoint(center,goal,physicalPlayer,relevant,now);
     if(escape){raw=escape;mode='RESCUE FALLBACK';context=relevant;avoidance=true;}
-   }else if(!this.rescue?.active&&
-       segmentFree(center,direct,directRelevant,this.clearance)){
-    // Rescue has genuinely finished: restore the longer 2m direct target.
+   }else if(!this.rescue?.active&&localDirectClear){
+    // Rescue has finished: restore the direct target.
     raw=direct;context=directRelevant;limit=this.directRadius;avoidance=false;mode='DIRECT';
+   }
+   // A failed search may still leave a clear local approach to the goal.
+   if(mode==='NEAR DIRECT'&&localDirectClear&&playerFree(direct,physicalPlayer,this.playerRadius)&&
+      playerPathFree(center,direct,physicalPlayer,this.playerRadius)){
+    raw=direct;context=directRelevant;limit=this.directRadius;
    }
   }
   // If all reachable regular targets are under ~20cm from the root while it
@@ -963,12 +1003,11 @@ export class SafeTargetPlanner{
   // it may cut across the protected part of the path or pull it off the ray.
   // On leaving the exception, do not blend with the prior unsafe point.
   if(rawEscape||directRecovered||virtualCorner||wasVirtual){this.lastStamp=now;this.hasSafe=true;result=raw;}
-  else result=this.smooth(old,raw,center,physicalPlayer,context,avoidance,limit,now);
-  if(!virtualCorner&&(mode==='RESCUE A* NARROW'||mode==='RESCUE GRID A*')&&
+  else result=this.smooth(old,raw,center,physicalPlayer,context,avoidance,limit,now,rolling);
+  if(!virtualCorner&&(mode==='RESCUE A* NARROW'||mode==='RESCUE GRID A*'||
+      (avoidance&&limit>this.radius))&&
      (!segmentFree(center,result,heightRelevant,this.clearance)||
-      (physicalPlayer&&(dist(center,physicalPlayer)>=this.playerRadius-1e-6?
-       segmentPointDistance2(center,result,physicalPlayer)<this.playerRadius*this.playerRadius-1e-8:
-       dot(sub(result,center),sub(center,physicalPlayer))< -1e-8))))
+      !playerPathFree(center,result,physicalPlayer,this.playerRadius)))
    result=raw;
   this.virtualCornerTarget=virtualCorner;
   this.safe=result;this.modeSet(mode);return result;

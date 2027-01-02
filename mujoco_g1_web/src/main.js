@@ -36,7 +36,7 @@ const vamDemoManualControls=[];
 const hmdTarget=new HMDTargetController();
 let safePlanner=null;let safeTargetXY={x:0,y:0};
 let safePlannerSuspended=false;
-const safeNavInfo={mode:'DIRECT',obstacles:0,clearance:.20,searchRadius:1.20,directRadius:2.00,
+const safeNavInfo={mode:'DIRECT',obstacles:0,clearance:0,searchRadius:0,directRadius:0,
   safeX:0,safeY:0};
 // Read-only approach diagnostics. The coordinates are sourced from the same
 // walking observation override as the neural policy, not a separate estimator.
@@ -975,6 +975,9 @@ async function initMuJoCo(){
  furnitureAssets=await loadFurnitureAssets(import.meta.env.BASE_URL);
  furnitureScene=new FurnitureScene(furnitureAssets);
  safePlanner=new SafeTargetPlanner(furnitureScene);
+ safeNavInfo.searchRadius=safePlanner.radius;
+ safeNavInfo.directRadius=safePlanner.directRadius;
+ safeNavInfo.clearance=safePlanner.clearance;
  furnitureController=new FurnitureController(furnitureScene);
  offlineDemo=new OfflineFurnitureDemo({scene:furnitureScene,controller:furnitureController,
    onTarget:(xy,facing)=>{
